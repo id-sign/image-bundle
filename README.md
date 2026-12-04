@@ -424,7 +424,9 @@ carries `data-blur-placeholder` (without one it does not) — a hook for your sc
 the inline `style`.
 
 - **No placeholder** for a missing source (the image URL answers 404), one above the source limits, one that cannot be
-  read (logged as a warning), an SVG — and by default a source with transparent pixels, see below.
+  read (logged as a warning; a failure after the header — a damaged body, a resource limit — is cached as `broken`
+  and tried again after 10 minutes, find such sources with `grep -rlx broken --include='placeholder-*.txt'` in the
+  cache directory), an SVG — and by default a source with transparent pixels, see below.
 - **`object-fit: contain`** (or `scale-down`) in a box of another aspect ratio leaves blurred bars next to the image:
   the background fills the box. Use the placeholder with `fit="cover"` or an image whose box has its aspect ratio.
 - **CSP:** the placeholder needs `style-src 'unsafe-inline'` (inline style) and `img-src data:`. Without them the
@@ -505,9 +507,9 @@ IdSign\ImageBundle\Service\PlaceholderGeneratorInterface:
 - The bundle checks around your generator: the source exists and fits `max_source_bytes` / `max_source_pixels` before
   `generate()` runs; the result (a placeholder or `null`) is cached as `placeholder-{getCacheKey()}.txt`, read without
   TTL; one worker per source runs the generator (others render that page without the placeholder meanwhile). Throw
-  `UnreadableSourceException` for a source that cannot be read for now; it and an `ImagickException` render the page
-  without a placeholder, log a warning and cache nothing (retried on the next request). Any other exception — a bug
-  in your generator — reaches the page.
+  `UnreadableSourceException` for a source that cannot be read; it and an `ImagickException` render the page without
+  a placeholder, log a warning and mark the source `broken` for 10 minutes before the next attempt. Any other
+  exception — a bug in your generator — reaches the page.
 - Your generator decides about transparent sources itself; `blur.transparent` applies to the default one.
 - The output goes into the HTML of every page with the image — keep it to a few hundred bytes (see the table above).
 
@@ -1026,8 +1028,8 @@ php bin/console image:purge --force
 ### Writing and replacing source files
 
 The bundle assumes a source file appears complete. A page rendered while a JPEG or WebP is half written caches a
-half-empty variant, its dimensions (`meta.json`) and its placeholder for good (a half-written PNG gets "no
-placeholder"). So:
+half-empty variant, its dimensions (`meta.json`) and its placeholder for good (a half-written PNG is marked `broken`
+and tried again after 10 minutes). So:
 
 - **Write sources atomically:** into a temporary file in the same directory as the target, then `rename()` it into
   place. `UploadedFile::move()` is atomic only when `upload_tmp_dir` is on the same filesystem as the target — with

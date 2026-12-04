@@ -22,12 +22,12 @@ interface PlaceholderGeneratorInterface
      * @return Placeholder|null null = this source gets no placeholder; cached like a placeholder, so the source is not
      *                          read again until the cache is purged or deleteBySource() runs
      *
-     * @throws UnreadableSourceException when the source cannot be read for now (a broken header): nothing is cached,
-     *                                   the next request tries again. Any other exception (a bug in a generator)
-     *                                   reaches the page.
+     * @throws UnreadableSourceException when the source cannot be read (a damaged file, a read error, a resource
+     *                                   limit): the page renders without a placeholder, a warning is logged and the
+     *                                   source is cached as "broken" for PlaceholderCache::BROKEN_RETRY_SECONDS, then
+     *                                   tried again. Any other exception (a bug in a generator) reaches the page.
+     * @throws \ImagickException         the same as UnreadableSourceException
      * @throws SourceTooLargeException   like a source above the limits: nothing is cached
-     * @throws \ImagickException         an ImageMagick error while making the placeholder: the page renders without
-     *                                   one this time, a warning is logged, nothing is cached
      */
     public function generate(string $src): ?Placeholder;
 

@@ -177,13 +177,14 @@ as `background-image` in `<img style>` with `cover`/`center`/`content-box`; `<im
   </style></noscript>`. README has the script.
 - Needs `style-src 'unsafe-inline'` and `img-src data:` (without: no placeholder, image sharp). `object-fit: contain`
   in a box of another ratio shows blurred bars. ~330 B of HTML per image after gzip; `blur.quality` below 90 blotchy.
-- Cached as `{src}/placeholder-{key}.txt` (`none` = no placeholder); the key holds the settings, so changing them needs
+- Cached as `{src}/placeholder-{key}.txt` (`none` = no placeholder, `broken` = failed, retried after 10 min — find
+  them with `grep -rlx broken --include='placeholder-*.txt' <cache dir>`); the key holds the settings, so changing them needs
   no purge.
 - Custom placeholders: implement `PlaceholderGeneratorInterface` (`generate(string $src): ?Placeholder` returning
   `Placeholder::fromBinary($mimeType, $data)`, type from jpeg/png/webp/gif/avif/svg+xml; `getCacheKey()` — change it
   when the output changes) and point the service alias to it (or decorate). The bundle checks existence and source
   limits before calling it, runs it in one worker per source and caches the result; `UnreadableSourceException` and
-  `ImagickException` mean "no placeholder this time, retry next request" (logged). Keep the output small — it goes
+  `ImagickException` mean "no placeholder, logged, `broken` for 10 minutes, then retried". Keep the output small — it goes
   into every page.
 
 ## Configuration

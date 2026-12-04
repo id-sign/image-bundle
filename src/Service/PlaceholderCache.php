@@ -12,7 +12,8 @@ use Symfony\Contracts\Service\ResetInterface;
 /**
  * What the bundle does around PlaceholderGeneratorInterface, the same for every generator: the source must exist and
  * fit max_source_bytes / max_source_pixels before the generator runs, the result is cached in
- * {src}/placeholder-{key}.txt (a data URI, or NONE for "no placeholder") and read without the storage's TTL, and the
+ * {src}/placeholder-{key}.txt (a data URI, NONE for "no placeholder", or BROKEN for a source that failed — retried
+ * after BROKEN_RETRY_SECONDS) and read without the storage's TTL, and the
  * data URI is built and checked by Placeholder only. Not an extension point: change placeholders through the
  * generator.
  *
@@ -24,6 +25,16 @@ final class PlaceholderCache implements ResetInterface
      * Content of a cache file for a source that gets no placeholder.
      */
     public const NONE = 'none';
+
+    /**
+     * Content of a cache file for a source the generator failed on after its header read fine (a damaged body, a
+     * resource limit of policy.xml, a read error): no placeholder for BROKEN_RETRY_SECONDS, then one more attempt. Not
+     * decoded on every render, not lost for good to a passing failure — and findable in the cache
+     * (grep -rlx broken --include='placeholder-*.txt' <cache.path>).
+     */
+    public const BROKEN = 'broken';
+
+    public const BROKEN_RETRY_SECONDS = 600;
 
     private const KEY_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-';
 
@@ -89,27 +100,51 @@ final class PlaceholderCache implements ResetInterface
     {
         try {
             $this->assertSourceFits($src);
-            $placeholder = $this->generator->generate($src);
         } catch (SourceTooLargeException) {
             return null;
-        } catch (UnreadableSourceException|\ImagickException $e) {
-            // A placeholder is decoration: a source that cannot be read, or an ImageMagick error while making the
-            // placeholder (a resource limit, an unusual profile), renders the page without one — kept in memory only,
-            // so the next request tries again. Logged on every render that shows it, on purpose. Other exceptions of
-            // a generator are bugs and reach the page.
-            $this->logger?->warning('The source image "{src}" cannot be read, it is rendered without a placeholder: {message}', [
-                'src' => $src,
-                'message' => $e instanceof UnreadableSourceException ? ($e->getPrevious()?->getMessage() ?? $e->getMessage()) : $e->getMessage(),
-                'exception' => $e,
-            ]);
+        } catch (UnreadableSourceException $e) {
+            // The header cannot be read: cheap to check again, so memory only — a fixed file is picked up on the next
+            // request. Logged on every render that shows it, on purpose: a broken upload has to show up in the log.
+            $this->warnUnreadable($src, $e);
 
             return null;
         }
 
+        try {
+            $placeholder = $this->generator->generate($src);
+        } catch (SourceTooLargeException) {
+            return null;
+        } catch (UnreadableSourceException|\ImagickException $e) {
+            // A placeholder is decoration: a failure after the header read fine — a damaged body, a resource limit, an
+            // unusual profile — renders the page without one. Expensive to repeat, perhaps passing, so BROKEN is
+            // cached for a while: decoded once per BROKEN_RETRY_SECONDS, logged as often. Other exceptions of a
+            // generator are bugs and reach the page.
+            $this->warnUnreadable($src, $e);
+            $this->writeCache($src, $cachePath, self::BROKEN);
+
+            return null;
+        }
+
+        $this->writeCache($src, $cachePath, $placeholder?->getDataUri() ?? self::NONE);
+
+        return $placeholder;
+    }
+
+    private function warnUnreadable(string $src, \Exception $e): void
+    {
+        $this->logger?->warning('The source image "{src}" cannot be read, it is rendered without a placeholder: {message}', [
+            'src' => $src,
+            'message' => $e instanceof UnreadableSourceException ? ($e->getPrevious()?->getMessage() ?? $e->getMessage()) : $e->getMessage(),
+            'exception' => $e,
+        ]);
+    }
+
+    private function writeCache(string $src, string $cachePath, string $content): void
+    {
         // Atomic through the storage (staged next to the target, then rename()). Without the directory lock, which the
         // controller holds for the whole encode of a variant — a page render must not wait for that.
         try {
-            $this->cacheStorage->write($cachePath, self::stage($placeholder?->getDataUri() ?? self::NONE));
+            $this->cacheStorage->write($cachePath, self::stage($content));
         } catch (\RuntimeException $e) {
             // Permissions, a full disk, a purge racing the write: the placeholder is known, the page keeps it.
             $this->logger?->warning('The placeholder of "{src}" could not be cached: {message}', [
@@ -118,8 +153,6 @@ final class PlaceholderCache implements ResetInterface
                 'exception' => $e,
             ]);
         }
-
-        return $placeholder;
     }
 
     /**
@@ -197,8 +230,9 @@ final class PlaceholderCache implements ResetInterface
     }
 
     /**
-     * @return Placeholder|false|null false = miss (no file, an invalid path, or content that is neither NONE nor a
-     *                                valid data URI — deleted, then generated again)
+     * @return Placeholder|false|null false = miss (no file, an invalid path, BROKEN older than the retry window, or
+     *                                content that is neither a marker nor a valid data URI — deleted, then generated
+     *                                again)
      */
     private function readCache(string $cachePath): Placeholder|false|null
     {
@@ -220,6 +254,13 @@ final class PlaceholderCache implements ResetInterface
 
         if (self::NONE === $content) {
             return null;
+        }
+
+        if (self::BROKEN === $content) {
+            // Within the retry window: no placeholder, no decode. After it: a miss, one more attempt (overwritten).
+            $modified = @filemtime($path);
+
+            return false !== $modified && time() - $modified < self::BROKEN_RETRY_SECONDS ? null : false;
         }
 
         // As strict as when the bundle builds it: a corrupt or planted file cannot leave url("…") either.

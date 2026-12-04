@@ -173,16 +173,26 @@ class PlaceholderCacheTest extends TestCase
     }
 
     /**
-     * Body broken: the default generator answers null, "none" is cached and the source is not read again.
+     * Header fine, body broken: "broken" is cached for a while — not decoded on every render, findable in the cache —
+     * and tried again after BROKEN_RETRY_SECONDS, so a passing failure (a read error, a resource limit) is not final.
      */
-    public function testBrokenBodyIsCachedAsMarker(): void
+    public function testBrokenBodyIsMarkedBrokenAndRetriedLater(): void
     {
         $logger = self::logger();
-        self::assertNull($this->cache(new BlurPlaceholderGenerator(new LocalFilesystemSource($this->sourceDir), 10, 90, false, $logger))->get('truncated.png'));
-        self::assertSame(PlaceholderCache::NONE, file_get_contents($this->cacheDir.'/truncated.png/placeholder-v1-10-90.txt'));
-        self::assertCount(1, $logger->records);
+        $file = $this->cacheDir.'/truncated.png/placeholder-v1-10-90.txt';
 
+        self::assertNull($this->cache(new BlurPlaceholderGenerator(new LocalFilesystemSource($this->sourceDir), 10, 90), logger: $logger)->get('truncated.png'));
+        self::assertSame(PlaceholderCache::BROKEN, file_get_contents($file));
+        self::assertCount(1, $logger->records);
+        self::assertSame('warning', $logger->records[0][0]);
+
+        // Within the retry window: no placeholder, the generator is not called.
         self::assertNull($this->cache($this->generator(null, 'v1-10-90', 0))->get('truncated.png'));
+
+        // After it: one more attempt, which overwrites the marker.
+        touch($file, time() - PlaceholderCache::BROKEN_RETRY_SECONDS - 1);
+        self::assertSame(self::PNG, $this->cache($this->generator(Placeholder::fromDataUri(self::PNG), 'v1-10-90'))->get('truncated.png')?->getDataUri());
+        self::assertSame(self::PNG, file_get_contents($file));
     }
 
     /**
@@ -212,7 +222,7 @@ class PlaceholderCacheTest extends TestCase
 
     /**
      * A placeholder is decoration: an ImageMagick error while making it (a resource limit, an unusual profile)
-     * renders the page without one, logs a warning and caches nothing — the next request tries again.
+     * renders the page without one, logs a warning and marks the source broken for a while.
      */
     public function testImagickErrorOfAGeneratorRendersWithoutPlaceholder(): void
     {
@@ -222,7 +232,7 @@ class PlaceholderCacheTest extends TestCase
         $logger = self::logger();
 
         self::assertNull($this->cache($generator, logger: $logger)->get('test.jpg'));
-        self::assertDirectoryDoesNotExist($this->cacheDir.'/test.jpg');
+        self::assertSame(PlaceholderCache::BROKEN, file_get_contents($this->cacheDir.'/test.jpg/placeholder-limited.txt'));
         self::assertCount(1, $logger->records);
         self::assertSame('warning', $logger->records[0][0]);
     }

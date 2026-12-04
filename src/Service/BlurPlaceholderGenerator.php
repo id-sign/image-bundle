@@ -27,12 +27,6 @@ final class BlurPlaceholderGenerator implements PlaceholderGeneratorInterface
      */
     private const SCALE = 4;
 
-    /**
-     * ImagickException codes (ImageMagick severities) of a damaged file: CorruptImageError (425) and CoderError (450) —
-     * a PNG cut in half is 425 on IM 7.1, 450 on IM 6.9. Anything else may be temporary.
-     */
-    private const DAMAGED_FILE_ERRORS = [425, 450];
-
     public function __construct(
         private readonly ImageSourceInterface $imageSource,
         private readonly int $blurSize,
@@ -69,21 +63,11 @@ final class BlurPlaceholderGenerator implements PlaceholderGeneratorInterface
             try {
                 $imagick->readImage($sourcePath.'[0]'); // first frame only, see ImagickProcessor
             } catch (\ImagickException $e) {
-                // Only a damaged file is final. Anything else — a resource limit of policy.xml ("cache resources
-                // exhausted", 445), a read error on a network filesystem — may pass: nothing is cached.
-                if (!\in_array($e->getCode(), self::DAMAGED_FILE_ERRORS, true)) {
-                    throw UnreadableSourceException::forSource($src, $e);
-                }
-
-                // The header was fine, the body is not (a PNG cut in half): decoding it on every render is expensive,
-                // so "no placeholder" is cached. A replaced file is picked up after deleteBySource().
-                $this->logger?->warning('The source image "{src}" cannot be decoded, it gets no placeholder: {message}', [
-                    'src' => $src,
-                    'message' => $e->getMessage(),
-                    'exception' => $e,
-                ]);
-
-                return null;
+                // The header was fine, the body is not — a PNG cut in half, or a passing failure that ImageMagick may
+                // report with the same codes (a read error on a network filesystem, a resource limit of policy.xml).
+                // The cache marks the source BROKEN for a while and tries again: not decoded on every render, not lost
+                // for good.
+                throw UnreadableSourceException::forSource($src, $e);
             }
 
             ColorProfile::tagFromExif($imagick);
