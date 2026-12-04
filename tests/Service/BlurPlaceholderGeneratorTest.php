@@ -171,17 +171,19 @@ class BlurPlaceholderGeneratorTest extends TestCase
     /**
      * @return iterable<string, array{string}>
      */
-    public static function brokenHeaderProvider(): iterable
+    public static function unreadableProvider(): iterable
     {
         yield 'text with a .png extension' => ['not-an-image.png'];
         yield 'JPEG cut before its scan data' => ['truncated.jpg'];
+        yield 'PNG cut in half (header intact)' => ['truncated.png'];
     }
 
     /**
-     * Cheap to retry: the cache keeps it in memory only, a fixed file gets a placeholder without a purge.
+     * A source that cannot be read is reported, not answered with null ("no placeholder", cached for good): the cache
+     * keeps a broken header in memory and marks a broken body for a retry later.
      */
-    #[DataProvider('brokenHeaderProvider')]
-    public function testBrokenHeaderIsATemporaryFailure(string $src): void
+    #[DataProvider('unreadableProvider')]
+    public function testUnreadableSourceIsReported(string $src): void
     {
         $this->expectException(UnreadableSourceException::class);
         $this->expectExceptionMessage(\sprintf('The source image "%s" cannot be read', $src));
@@ -211,26 +213,5 @@ class BlurPlaceholderGeneratorTest extends TestCase
                 \Imagick::setResourceLimit($type, (int) $limit);
             }
         }
-    }
-
-    /**
-     * Header fine, body broken: expensive to retry, so "no placeholder" is the answer (cached as "none") and a warning.
-     */
-    public function testBrokenBodyGivesNoPlaceholderAndAWarning(): void
-    {
-        $logger = new class extends AbstractLogger {
-            /** @var list<array{mixed, string, array<mixed>}> */
-            public array $records = [];
-
-            public function log($level, \Stringable|string $message, array $context = []): void
-            {
-                $this->records[] = [$level, (string) $message, $context];
-            }
-        };
-
-        self::assertNull(self::generator(logger: $logger)->generate('truncated.png'));
-        self::assertCount(1, $logger->records);
-        self::assertSame('warning', $logger->records[0][0]);
-        self::assertSame('truncated.png', $logger->records[0][2]['src']);
     }
 }

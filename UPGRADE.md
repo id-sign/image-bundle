@@ -17,9 +17,11 @@ controller (500).
 
 The blur placeholder had the same failure: a broken source with `blur` answered 500 on every page showing it — and so
 did any ImageMagick error while making the placeholder, or a cache directory that could not be written. Now the page
-renders without the placeholder (or without the height, for `meta.json`) and logs a warning. A broken header (cheap to retry) is kept in memory only, so a fixed
-file is picked up without a purge; a header that reads fine over a broken body (a PNG cut in half — expensive to
-decode again) is cached as "no placeholder" until `deleteBySource()`. Write uploads atomically (temp file in the
+renders without the placeholder (or without the height, for `meta.json`) and logs a warning. A broken header (cheap to
+retry) is kept in memory only, so a fixed file is picked up on the next request; a failure after the header (a PNG cut
+in half, a resource limit, a read error — expensive to decode again) is cached as `broken` for 10 minutes and then
+tried again, logged at each attempt. Find such sources with `grep -rlx broken --include='placeholder-*.txt'` in
+the cache directory. Write uploads atomically (temp file in the
 target directory, then `rename()`) and call `deleteBySource()` after replacing a file: a page rendered while a
 JPEG or WebP is half written caches a half-empty variant, dimensions and placeholder.
 
@@ -94,7 +96,8 @@ reads source dimensions (and writes `meta.json`) for images that set a height.
 ### Cache
 
 - Placeholders are cached as `placeholder-{key}.txt` (e.g. `placeholder-v1-10-90.txt`; the key holds the encoding
-  version and the settings) next to the variants; `none` in such a file means "no placeholder". After the deploy
+  version and the settings) next to the variants; `none` in such a file means "no placeholder" (e.g. a transparent
+  source), `broken` a source that failed (tried again after 10 minutes). After the deploy
   every image with `blur` gets its placeholder generated once, on the first render that shows it (a full source
   decode per image — tens of ms for a photo, more for large PNGs). Only one worker generates a given source; pages
   rendered meanwhile by other workers show that image without a placeholder. Deploy outside peak hours if many pages
