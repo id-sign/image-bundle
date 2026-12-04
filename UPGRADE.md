@@ -15,8 +15,9 @@ a missing source: no `height`, nothing written to `meta.json` (a replaced file i
 `deleteBySource()`), and a warning in the log on every render that shows it. The image URL still fails in the
 controller (500).
 
-The blur placeholder had the same failure: a broken source with `blur` answered 500 on every page showing it. Now it
-renders without a placeholder and logs a warning. A broken header (cheap to retry) is kept in memory only, so a fixed
+The blur placeholder had the same failure: a broken source with `blur` answered 500 on every page showing it — and so
+did any ImageMagick error while making the placeholder, or a cache directory that could not be written. Now the page
+renders without the placeholder (or without the height, for `meta.json`) and logs a warning. A broken header (cheap to retry) is kept in memory only, so a fixed
 file is picked up without a purge; a header that reads fine over a broken body (a PNG cut in half — expensive to
 decode again) is cached as "no placeholder" until `deleteBySource()`. Write uploads atomically (temp file in the
 target directory, then `rename()`) and call `deleteBySource()` after replacing a file: a page rendered while a
@@ -42,6 +43,9 @@ good). Check what this changes for you:
   ones get a slightly coarser placeholder (3:4 was 10×13, now 8×10), tall images no longer blow up the HTML.
 - The default `blur.quality` is **90** (was 30): q30 shifted colours and showed blocks. A value you set yourself stays;
   below 90 the placeholder gets blotchy. Each placeholder grows to ~330 B of HTML after gzip (was ~140 B).
+- **A `blur.size` above the default now costs much more HTML:** the inlined bitmap is 4× the sample at q90 4:4:4, so a
+  data URI is about 2.5 kB at `blur.size: 32` and 6 kB or more at 64 (per image, per page). If you raised `blur.size`,
+  check the table in README (`blur`) and consider going back to 10–16.
 - `object-fit: contain` in a box of another aspect ratio shows the blurred background beside the image.
 - The placeholder needs `style-src 'unsafe-inline'` and `img-src data:`; without them it is dropped and the image is
   sharp.
@@ -91,8 +95,10 @@ reads source dimensions (and writes `meta.json`) for images that set a height.
 
 - Placeholders are cached as `placeholder-{key}.txt` (e.g. `placeholder-v1-10-90.txt`; the key holds the encoding
   version and the settings) next to the variants; `none` in such a file means "no placeholder". After the deploy
-  every image with `blur` gets its placeholder generated once, on the first render that shows it (a source decode per
-  image). Changing `blur.size`, `blur.quality` or `blur.transparent` later regenerates them without a purge.
+  every image with `blur` gets its placeholder generated once, on the first render that shows it (a full source
+  decode per image — tens of ms for a photo, more for large PNGs). Only one worker generates a given source; pages
+  rendered meanwhile by other workers show that image without a placeholder. Deploy outside peak hours if many pages
+  use `blur`. Changing `blur.size`, `blur.quality` or `blur.transparent` later regenerates them without a purge.
 - The old `blur.txt` files are no longer read; they stay until `image:purge` or `deleteBySource()` removes them.
 
 ### PHP API

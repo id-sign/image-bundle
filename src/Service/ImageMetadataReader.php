@@ -68,7 +68,17 @@ class ImageMetadataReader implements ResetInterface
             // a truncated file. Deliberately without the directory lock, which the controller holds for the whole
             // encode of a variant — a page render must not wait for that; two workers writing the same dimensions
             // twice is harmless.
-            $this->cacheStorage->write($cachePath, self::stage($json));
+            try {
+                $this->cacheStorage->write($cachePath, self::stage($json));
+            } catch (\RuntimeException $e) {
+                // The dimensions are known; a cache that cannot be written (permissions, a full disk, a purge racing
+                // the write) costs a ping on the next request, not the page.
+                $this->logger?->warning('The dimensions of "{src}" could not be cached: {message}', [
+                    'src' => $src,
+                    'message' => $e->getMessage(),
+                    'exception' => $e,
+                ]);
+            }
         }
 
         return $this->cache[$src] = $dimensions;
@@ -136,7 +146,13 @@ class ImageMetadataReader implements ResetInterface
             return null;
         }
 
-        $data = json_decode((string) file_get_contents($path), true);
+        // A purge may remove the file between is_file() and the read: a miss, not a warning (an ErrorException in debug).
+        $content = @file_get_contents($path);
+        if (false === $content) {
+            return null;
+        }
+
+        $data = json_decode($content, true);
         $width = \is_array($data) ? $data['width'] ?? null : null;
         $height = \is_array($data) ? $data['height'] ?? null : null;
 

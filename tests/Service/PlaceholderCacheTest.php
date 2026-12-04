@@ -186,6 +186,87 @@ class PlaceholderCacheTest extends TestCase
     }
 
     /**
+     * One worker per source generates; another that finds the source locked renders without the placeholder (memory
+     * only) instead of decoding the same source in parallel — all placeholders are missing at once after a deploy.
+     */
+    public function testSourceLockedByAnotherWorkerRendersWithoutPlaceholder(): void
+    {
+        // flock() locks belong to the open file description: a second fopen() in this process conflicts like another
+        // worker would.
+        $other = fopen($this->sourceDir.'/test.jpg', 'r');
+        self::assertNotFalse($other);
+        self::assertTrue(flock($other, \LOCK_EX));
+
+        try {
+            $cache = $this->cache($this->generator(Placeholder::fromDataUri(self::PNG), calls: 0));
+            self::assertNull($cache->get('test.jpg'));
+            self::assertDirectoryDoesNotExist($this->cacheDir.'/test.jpg');
+        } finally {
+            flock($other, \LOCK_UN);
+            fclose($other);
+        }
+
+        $cache = $this->cache($this->generator(Placeholder::fromDataUri(self::PNG)));
+        self::assertSame(self::PNG, $cache->get('test.jpg')?->getDataUri());
+    }
+
+    /**
+     * A placeholder is decoration: an ImageMagick error while making it (a resource limit, an unusual profile)
+     * renders the page without one, logs a warning and caches nothing — the next request tries again.
+     */
+    public function testImagickErrorOfAGeneratorRendersWithoutPlaceholder(): void
+    {
+        $generator = $this->createStub(PlaceholderGeneratorInterface::class);
+        $generator->method('generate')->willThrowException(new \ImagickException('cache resources exhausted', 445));
+        $generator->method('getCacheKey')->willReturn('limited');
+        $logger = self::logger();
+
+        self::assertNull($this->cache($generator, logger: $logger)->get('test.jpg'));
+        self::assertDirectoryDoesNotExist($this->cacheDir.'/test.jpg');
+        self::assertCount(1, $logger->records);
+        self::assertSame('warning', $logger->records[0][0]);
+    }
+
+    /**
+     * A cache that cannot be written (permissions, a full disk) costs the cache, not the page.
+     */
+    public function testPlaceholderIsReturnedWhenTheCacheCannotBeWritten(): void
+    {
+        $storage = $this->createStub(\IdSign\ImageBundle\Cache\CacheStorageInterface::class);
+        $storage->method('getAbsolutePath')->willReturn($this->cacheDir.'/nowhere/placeholder.txt');
+        $storage->method('write')->willThrowException(new \RuntimeException('Failed to create directory'));
+        $logger = self::logger();
+        $cache = new PlaceholderCache(
+            $this->generator(Placeholder::fromDataUri(self::PNG)),
+            new LocalFilesystemSource($this->sourceDir),
+            new SourceSizeValidator(0),
+            $storage,
+            $logger,
+        );
+
+        self::assertSame(self::PNG, $cache->get('test.jpg')?->getDataUri());
+        self::assertCount(1, $logger->records);
+        self::assertStringContainsString('could not be cached', $logger->records[0][1]);
+    }
+
+    /**
+     * A file that cannot be read (here: permissions; in production a purge between is_file() and the read) is a miss,
+     * not a PHP warning — Symfony turns that into an ErrorException in debug.
+     */
+    public function testUnreadableCacheFileIsAMiss(): void
+    {
+        if (0 === posix_geteuid()) {
+            self::markTestSkipped('root reads a file without read permission');
+        }
+
+        mkdir($this->cacheDir.'/test.jpg', 0o770, true);
+        file_put_contents($this->cacheDir.'/test.jpg/placeholder-custom-1.txt', self::PNG);
+        chmod($this->cacheDir.'/test.jpg/placeholder-custom-1.txt', 0o000);
+
+        self::assertSame(self::PNG, $this->cache($this->generator(Placeholder::fromDataUri(self::PNG)))->get('test.jpg')?->getDataUri());
+    }
+
+    /**
      * Other exceptions of a generator are bugs: they reach the page.
      */
     public function testForeignExceptionOfAGeneratorIsNotSwallowed(): void

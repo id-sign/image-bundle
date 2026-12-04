@@ -68,13 +68,21 @@ class ImageAttributesTest extends TestCase
     #[\PHPUnit\Framework\Attributes\TestWith(['style'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['SRC'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['sizes'])]
-    #[\PHPUnit\Framework\Attributes\TestWith(['onload'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['srcset'])]
     public function testWithAttributeRefusesNamesTheComponentRendersItself(string $name): void
     {
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('cannot be set through withAttribute()');
 
         self::attributes()->withAttribute($name, 'x');
+    }
+
+    /**
+     * The template prints no onload since the placeholder needs no script, so a decorator may add one.
+     */
+    public function testWithAttributeAllowsAnAttributeTheTemplateDoesNotPrint(): void
+    {
+        self::assertSame('x()', self::attributes()->withAttribute('onload', 'x()')->getImgAttributes()['onload']);
     }
 
     public function testWithersReturnACopy(): void
