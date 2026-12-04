@@ -111,6 +111,11 @@ services:
         alias: IdSign\ImageBundle\Service\ImageAttributesResolver
 
     # Twig Component
+    IdSign\ImageBundle\Twig\Component\ImageUsageChecker:
+        arguments:
+            $enabled: '%id_sign_image.debug%'
+        tags: [{ name: monolog.logger, channel: id_sign_image }]
+
     IdSign\ImageBundle\Twig\Component\ImageComponent:
         arguments:
             $maxWidth: '%id_sign_image.max_width%'

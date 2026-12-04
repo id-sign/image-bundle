@@ -13,6 +13,7 @@ use IdSign\ImageBundle\Service\QualityResolver;
 use IdSign\ImageBundle\Source\ImageSourceInterface;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
 use IdSign\ImageBundle\Source\NamedImageSource;
+use IdSign\ImageBundle\Twig\Component\ImageUsageChecker;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -566,6 +567,22 @@ class IdSignImageExtensionTest extends TestCase
     }
 
     /**
+     * Usage warnings of the component in development only; a container without kernel.debug counts as production.
+     */
+    public function testUsageWarningsFollowKernelDebug(): void
+    {
+        self::assertFalse($this->load([])->getParameter('id_sign_image.debug'));
+
+        $container = new ContainerBuilder();
+        $container->setParameter('kernel.project_dir', $this->projectDir);
+        $container->setParameter('kernel.debug', true);
+        (new IdSignImageExtension())->load([[]], $container);
+
+        self::assertTrue($container->getParameter('id_sign_image.debug'));
+        self::assertSame('%id_sign_image.debug%', $container->getDefinition(ImageUsageChecker::class)->getArgument('$enabled'));
+    }
+
+    /**
      * The services that log (broken sources, rejected ICC profiles) use their own Monolog channel, so an application
      * can route or silence it; without MonologBundle the tag is ignored.
      */
@@ -573,7 +590,7 @@ class IdSignImageExtensionTest extends TestCase
     {
         $container = $this->load([]);
 
-        foreach ([ImagickProcessor::class, BlurPlaceholderGenerator::class, PlaceholderCache::class, ImageMetadataReader::class] as $id) {
+        foreach ([ImagickProcessor::class, BlurPlaceholderGenerator::class, PlaceholderCache::class, ImageMetadataReader::class, ImageUsageChecker::class] as $id) {
             self::assertSame([['channel' => 'id_sign_image']], $container->getDefinition($id)->getTag('monolog.logger'), $id);
         }
     }

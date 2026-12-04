@@ -1290,6 +1290,22 @@ monolog:
 
 The channel needs no entry in `monolog.channels`; the bundle registers it.
 
+### Development warnings
+
+With `kernel.debug` (the `dev` environment) the component also logs a warning — visible in the profiler's Logs panel,
+channel `id_sign_image` — when an image renders but costs bandwidth or layout stability:
+
+- **`loading="lazy"` with `fetchpriority="high"`:** a lazy image waits for layout, so the priority is lost. The main
+  image of the page gets `fetchpriority="high"` without `loading="lazy"`.
+- **A `height` the file does not get** — without `fit`, or with `contain`/`scale-down` over a larger source — whose
+  ratio differs from the source by more than 1 px: the layout shifts once the image loads (with `sizes="auto"` the
+  image is distorted). Use `autoDimensions`, the source ratio, or `fit="cover"`.
+- **No `sizes`** where the bundle cannot use `auto` (not lazy, or the aspect ratio unknown) and `srcset` offers more
+  than one candidate: the browser downloads the candidate for the full viewport width.
+
+The height check reads the source dimensions (and writes `meta.json`) even where production would not — development
+does a bit more I/O on the first render. In production nothing is checked.
+
 ## Upgrading
 
 See [UPGRADE.md](UPGRADE.md) for what to check or change when you upgrade from an earlier version — breaking changes,

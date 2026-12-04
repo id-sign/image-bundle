@@ -53,6 +53,7 @@ class ImageComponent
         private readonly ImageAttributesResolverInterface $attributesResolver,
         private readonly QualityResolver $qualityResolver,
         private readonly int $maxWidth,
+        private readonly ?ImageUsageChecker $usageChecker = null,
     ) {
     }
 
@@ -77,6 +78,9 @@ class ImageComponent
         CachePathResolver::assertFit($this->fit, \sprintf('<twig:Image src="%s" />', $this->src));
         CachePathResolver::assertHeight($this->height, $this->maxWidth, \sprintf('<twig:Image src="%s" />', $this->src));
 
+        $sizes = self::sizesAttribute($data, $this->src);
+        $loading = self::stringAttribute($data, 'loading');
+
         $this->image = $this->attributesResolver->resolve(
             $this->src,
             $this->width,
@@ -88,9 +92,12 @@ class ImageComponent
             $this->autoDimensions,
             // blur="false" never switched off blur.enabled; kept that way.
             $this->blur ?: null,
-            self::sizesAttribute($data, $this->src),
-            \is_string($loading = self::attribute($data, 'loading')) ? $loading : null,
+            $sizes,
+            $loading,
         );
+
+        // kernel.debug only (a no-op otherwise): warnings in the profiler about costly usage.
+        $this->usageChecker?->check($this->src, $this->height, $this->fit, $sizes, $loading, self::stringAttribute($data, 'fetchpriority'), $this->image);
 
         // scale-down may have replaced the width with the source width; templates written for 0.5 read the prop.
         $this->width = $this->image->width;
@@ -153,6 +160,18 @@ class ImageComponent
         $attributes = $data['attributes'] ?? null;
 
         return \is_array($attributes) ? $attributes[$name] ?? null : null;
+    }
+
+    /**
+     * A bare attribute (true) or a non-string value counts as not given.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function stringAttribute(array $data, string $name): ?string
+    {
+        $value = self::attribute($data, $name);
+
+        return \is_string($value) ? $value : null;
     }
 
     /**

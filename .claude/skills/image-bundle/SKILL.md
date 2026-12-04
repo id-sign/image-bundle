@@ -97,6 +97,9 @@ a safety net for a forgotten `sizes`:
 - `auto` never applies to eager images — the main image of the page (LCP) and everything in the first screen — nor
   when the bundle does not know the file's aspect ratio (height only as a hint, missing source).
 - **Main image of the page (LCP):** explicit `sizes`, `fetchpriority="high"`, never `loading="lazy"`.
+- In `dev` (`kernel.debug`) the profiler's Logs panel (channel `id_sign_image`) warns about a missing `sizes` (several
+  srcset candidates, no `auto`), `loading="lazy"` + `fetchpriority="high"`, and a hint `height` whose ratio differs
+  from the source — check it after adding images.
 
 Common patterns:
 
