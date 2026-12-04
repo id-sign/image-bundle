@@ -327,7 +327,8 @@ Common patterns:
 
 **Default:** without `sizes`, the bundle writes `sizes="auto, 100vw"` when the image is `loading="lazy"` and the bundle
 knows the real aspect ratio of the file — `fit="cover"` with a height, a height computed from the source
-(`autoDimensions`, also with `contain`/`scale-down`), or `scale-down` with a source that fits the box. The browser then
+(`autoDimensions`, also with `contain`/`scale-down`), or `scale-down` with a source that fits the box — and `srcset`
+offers more than one candidate (not below the smallest `device_sizes` entry, not with `formats: []`). The browser then
 picks the candidate by the width the image is laid out at (a 400 px column on a 1280 px screen gets 480w, not 1280w).
 Otherwise — and in browsers without `sizes="auto"` (Safari) — it is `100vw`. `auto` needs exactly those conditions:
 browsers apply it only to lazy images, and their stylesheet gives every `<img>` whose `sizes` starts with `auto` —

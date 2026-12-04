@@ -813,7 +813,9 @@ has it too (Chrome 158 ignored a `<source>`-only `auto` and used `100vw`); up to
 through `attributes.render()`, so `<img>` got it only with a blur placeholder (`attributes.without('style')` clones
 and the clone forgets what was rendered). SVG gets none. Default, decided in
 `ImageAttributesResolver::defaultSizes()`: `auto, 100vw` when no `sizes` is given, `loading` is `lazy` (ASCII
-case-insensitive, no trimming — an enumerated attribute) and the file's aspect ratio is known; otherwise `100vw`.
+case-insensitive, no trimming — an enumerated attribute), the file's aspect ratio is known and the srcset has more
+than one candidate (below the smallest `device_sizes` entry or with `formats: []` there is nothing to pick, `auto`
+would only bring the UA rule; found in the seventh 0.6 review); otherwise `100vw`.
 "Known" is a flag set in `resolve()` where it becomes true, not derived from `fit`/`height` afterwards: a height
 computed from the source (`autoDimensions`, also with `contain`/`scale-down`), `scale-down` replacing the dimensions
 with the source's, `cover` with a height. Not known: `height` without `fit` (a hint), `contain` with a given height,

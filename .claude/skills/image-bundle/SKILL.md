@@ -110,7 +110,7 @@ Common patterns:
 
 The default, for completeness: without `sizes` the bundle writes `auto, 100vw` when `loading="lazy"` AND the file's
 aspect ratio is known (`fit="cover"` with a height, a height from `autoDimensions`, `scale-down` with a source that
-fits the box); otherwise `100vw`. `auto` picks by the laid-out width (Chrome 126+, Firefox 150+). The UA stylesheet
+fits the box) AND the srcset has more than one candidate; otherwise `100vw`. `auto` picks by the laid-out width (Chrome 126+, Firefox 150+). The UA stylesheet
 sizes every `<img>` whose `sizes` starts with `auto` from its width/height (`contain: size`), so a height that does not
 match the file squashes or distorts it. Do not write `sizes="auto, …"` by hand unless the image is `loading="lazy"`
 and has a `height` of the file's real ratio — and then keep a real fallback after the comma

@@ -77,7 +77,7 @@ good). Check what this changes for you:
   image after the upgrade.
 - Without `sizes` the default is `auto, 100vw` when the image is `loading="lazy"` and the bundle knows the file's
   aspect ratio (`fit="cover"` with a height, a height from `autoDimensions`, `scale-down` with a source that fits the
-  box); otherwise `100vw` as before. Such lazy images then download the candidate for their laid-out width instead of
+  box) and the srcset has more than one candidate; otherwise `100vw` as before. Such lazy images then download the candidate for their laid-out width instead of
   the viewport's — usually a smaller one: expect **a wave of encodes** for breakpoints not cached yet after the deploy
   (noticeable on a large site, controller mode included). Images with their own `sizes` are not affected; to keep
   `100vw` everywhere, decorate `ImageAttributesResolverInterface` (README, Picking sizes).

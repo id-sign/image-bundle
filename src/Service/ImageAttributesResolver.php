@@ -39,12 +39,13 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
      * loading="lazy" images, and their UA rule `img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size;
      * contain-intrinsic-size: 300px 150px }` takes the aspect ratio from width/height alone — a height that is only a
      * hint (no fit; contain or a larger scale-down source with a given height) would squash or distort the image.
-     * Browsers without sizes="auto" (Safari) use the 100vw after the comma.
+     * Browsers without sizes="auto" (Safari) use the 100vw after the comma. Not with a single candidate (a width below
+     * the smallest device_sizes entry, or formats: []): there is nothing to pick, only the UA rule to risk.
      */
-    private static function defaultSizes(?string $loading, bool $ratioKnown): string
+    private static function defaultSizes(?string $loading, bool $ratioKnown, bool $severalCandidates): string
     {
         // loading is an enumerated attribute: ASCII case-insensitive, no trimming.
-        return $ratioKnown && null !== $loading && 0 === strcasecmp($loading, 'lazy') ? 'auto, 100vw' : '100vw';
+        return $severalCandidates && $ratioKnown && null !== $loading && 0 === strcasecmp($loading, 'lazy') ? 'auto, 100vw' : '100vw';
     }
 
     public function resolve(
@@ -104,9 +105,11 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
         $processingHeight = null !== $fit ? $resolvedHeight : null;
 
         $sources = [];
+        $severalCandidates = false; // the same breakpoints for every format
         foreach ($this->formats as $format) {
             $formatQuality = $this->qualityResolver->resolve($format, $quality);
             $srcset = $this->srcsetGenerator->generateSrcsetString($src, $width, $processingHeight, $fit, $formatQuality, $format, $resolvedWatermark, $resolvedLossless);
+            $severalCandidates = '' !== $srcset;
             $mainPath = $this->cachePathResolver->resolve($src, $width, $processingHeight, $fit, $formatQuality, $format, $resolvedWatermark, $resolvedLossless);
 
             $sources[] = [
@@ -125,7 +128,7 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
             $this->routePrefix.'/'.CachePathResolver::encodeForUrl($fallbackPath),
             $width,
             $resolvedHeight,
-            $sizes ?? self::defaultSizes($loading, $ratioKnown),
+            $sizes ?? self::defaultSizes($loading, $ratioKnown, $severalCandidates),
             $sources,
             $placeholder,
             self::DEFAULT_ATTRIBUTES,
