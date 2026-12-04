@@ -10,6 +10,24 @@ Symfony bundle providing a `<twig:Image>` component that generates `<picture>` t
 resize, client-side format selection (AVIF/WebP via `<source>` elements), responsive `srcset`, optional blur
 placeholder, named watermark profiles, HMAC-signed URLs, and aggressive HTTP cache headers.
 
+## Design principles
+
+- **Simple, direct, fast.** The bundle's code stays as simple as it can and costs as little as it can per image; a
+  safeguard has to earn its code and its runtime cost.
+- **Do not fix the host project's mistakes — help find them.** A mistake of the developer or the host environment
+  (a decorator breaking a documented type, `max_execution_time` against a cold cache, cache permissions) gets clear
+  documentation of how to avoid it, a cheap warning, or a clear exception — and the developer's own PHPStan counts.
+  No workaround logic that hides the mistake.
+- **Do not block the developer.** An attribute or value set by hand wins (`defaults()`); refuse only what would
+  silently not work, and say why.
+- **Defensive code only where it is ours:** the bundle's own resources and races (temp files, its own purge, its own
+  cache), and decoration (placeholder, dimensions) that must not turn a page into a 500 nobody can explain.
+
+**Reviews** look primarily for (1) bugs in the bundle's own code and (2) situations where outside circumstances (a
+damaged file, a full disk, a concurrent purge, a remote filesystem) end in an uncontrolled failure that does not
+explain what happened. A finding caused by the host project's code or configuration is answered with documentation or
+a clear message, not with code that works around it.
+
 ## Requirements
 
 - PHP 8.2+
