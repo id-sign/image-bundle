@@ -125,16 +125,28 @@ final class PlaceholderCache implements ResetInterface
     /**
      * A non-blocking lock on the source file itself — no lock files to leave behind, the source exists (checked).
      *
-     * @return resource|false|null the held lock; false when another process holds it; null when the filesystem gives
-     *                             no lock (fopen()/flock() failing, a remote or custom source) — then generate unlocked
+     * @return resource|false|null the held lock; false when another process holds it; null when there is no lock to
+     *                             take — then generate unlocked
      */
     private function tryLock(string $src)
     {
+        // Windows: flock() is LockFileEx, a mandatory lock — ImageMagick could not read the locked source.
+        if ('Windows' === \PHP_OS_FAMILY) {
+            return null;
+        }
+
         try {
-            $handle = @fopen($this->imageSource->getAbsolutePath($src), 'r');
+            $path = $this->imageSource->getAbsolutePath($src);
         } catch (\InvalidArgumentException) {
             return null;
         }
+
+        // A remote source (s3://, gs:// stream wrapper) has no flock(); opening it would cost a request.
+        if (!stream_is_local($path)) {
+            return null;
+        }
+
+        $handle = @fopen($path, 'r');
 
         if (false === $handle) {
             return null;

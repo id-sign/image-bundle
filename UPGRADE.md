@@ -55,8 +55,8 @@ good). Check what this changes for you:
 - `<img>` with a placeholder: `style="background-image:url(&quot;data:…&quot;);background-size:cover;
   background-position:center;background-repeat:no-repeat;background-clip:content-box;background-origin:content-box;…"`
   (your `style` is appended) and `data-blur-placeholder=""`, a hook for scripts and CSS. No `onload`, no `filter`.
-- `sizes`, `style` and `data-blur-placeholder` are printed once: values you give on the component are merged (`style`)
-  or used by the bundle (`sizes`); a `data-blur-placeholder` you give is dropped — the bundle sets it.
+- `sizes` and `style` are printed once: values you give on the component are merged (`style`) or used by the bundle
+  (`sizes`). A `data-blur-placeholder` you give yourself is printed as you give it (instead of the bundle's).
 - `sizes` given inside the `attributes` key (`{{ component('Image', {…, attributes: {sizes: '50vw'}}) }}`) is used as
   before; see `sizes` below for where it is printed now.
 - The component template renders from one variable, `image` (`ImageAttributes`, see below). The variables of 0.5 —
@@ -110,7 +110,10 @@ reads source dimensions (and writes `meta.json`) for images that set a height.
   `UnreadableSourceException` — README, `blur` → Custom placeholders.
 - `BlurPlaceholderGenerator` is no longer the service to call for a placeholder: it is the `final` default
   implementation of `PlaceholderGeneratorInterface`, with a new constructor (`ImageSourceInterface`, size, quality,
-  transparent, logger) and `generate()` returning `?Placeholder`; the cache around it is internal. Code that called
+  transparent, logger) and `generate()` returning `?Placeholder`; the cache around it is internal. The service is no
+  longer registered under its class name (id `id_sign_image.placeholder_generator.default`, behind the
+  `PlaceholderGeneratorInterface` alias), so code that autowires `BlurPlaceholderGenerator` fails at container build
+  ("no such service exists") rather than running without the cache and the source limits. Code that called
   `generate()` for a data URI uses `ImageAttributesResolverInterface` (`->placeholder`) or `image_placeholder()`; code
   that built, extended or decorated it for other placeholders implements or decorates `PlaceholderGeneratorInterface`.
   An external URL as a placeholder is no longer possible.
