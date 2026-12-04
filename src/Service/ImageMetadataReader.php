@@ -6,6 +6,7 @@ namespace IdSign\ImageBundle\Service;
 
 use IdSign\ImageBundle\Cache\CacheStorageInterface;
 use IdSign\ImageBundle\Source\ImageSourceInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
 class ImageMetadataReader implements ResetInterface
@@ -17,6 +18,7 @@ class ImageMetadataReader implements ResetInterface
         private readonly ImageSourceInterface $imageSource,
         private readonly SourceSizeValidator $sourceSizeValidator,
         private readonly CacheStorageInterface $cacheStorage,
+        private readonly ?LoggerInterface $logger = null,
     ) {
     }
 
@@ -44,6 +46,19 @@ class ImageMetadataReader implements ResetInterface
                 $dimensions = $this->readDimensions($src);
             } catch (SourceTooLargeException) {
                 // Like a missing source: the page renders without height, the image URL answers 413.
+                return $this->cache[$src] = ['width' => 0, 'height' => 0];
+            } catch (\ImagickException $e) {
+                // A broken source (text with an image extension, a JPEG cut before its scan data) fails in
+                // pingImage(), i.e. on the header: like a missing source, the page renders without height and the
+                // image URL fails in the controller. Kept in memory only, so a fixed file is picked up without
+                // deleteBySource(); the next request reads the header again, which is cheap. Logged on every
+                // render on purpose — a broken upload has to show up in the log.
+                $this->logger?->warning('The source image "{src}" cannot be read, it is rendered without dimensions: {message}', [
+                    'src' => $src,
+                    'message' => $e->getMessage(),
+                    'exception' => $e,
+                ]);
+
                 return $this->cache[$src] = ['width' => 0, 'height' => 0];
             }
 

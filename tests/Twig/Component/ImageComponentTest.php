@@ -14,6 +14,7 @@ use IdSign\ImageBundle\Service\SrcsetGenerator;
 use IdSign\ImageBundle\Service\UrlSigner;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
 use IdSign\ImageBundle\Twig\Component\ImageComponent;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\PropertyAccess\PropertyAccess;
 
@@ -79,6 +80,55 @@ class ImageComponentTest extends TestCase
             4096,
             $globalLossless,
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, bool, ?string}>
+     */
+    public static function brokenSourceProvider(): iterable
+    {
+        foreach (['not-an-image.png', 'truncated.jpg'] as $src) {
+            yield $src.', autoDimensions' => [$src, true, null];
+            yield $src.', scale-down' => [$src, false, 'scale-down'];
+        }
+    }
+
+    /**
+     * A broken source renders like a missing one: no height, no exception (0.5.0 let the ImagickException through).
+     */
+    #[DataProvider('brokenSourceProvider')]
+    public function testBrokenSourceRendersWithoutHeight(string $src, bool $autoDimensions, ?string $fit): void
+    {
+        $cacheDir = sys_get_temp_dir().'/id_sign_image_component_broken_'.uniqid();
+        $resolver = new CachePathResolver(new UrlSigner('test-secret'));
+        $component = new ImageComponent(
+            new SrcsetGenerator($resolver, [640, 1080], '/_image'),
+            $resolver,
+            $this->createStub(BlurPlaceholderGenerator::class),
+            new ImageMetadataReader(
+                new LocalFilesystemSource(__DIR__.'/../../Fixtures'),
+                new SourceSizeValidator(0),
+                new LocalFilesystemCacheStorage($cacheDir, 3600, null, 0o770),
+            ),
+            new QualityResolver(80),
+            ['avif', 'webp'],
+            '/_image',
+            false,
+            false,
+            null,
+            4096,
+            false,
+        );
+        $component->src = $src;
+        $component->width = 800;
+        $component->autoDimensions = $autoDimensions;
+        $component->fit = $fit;
+
+        $component->postMount();
+
+        self::assertNull($component->getResolvedHeight());
+        self::assertSame(800, $component->width);
+        self::assertDirectoryDoesNotExist($cacheDir, 'nothing is cached on disk');
     }
 
     public function testPostMountThrowsWhenWidthIsZero(): void

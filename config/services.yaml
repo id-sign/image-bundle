@@ -42,7 +42,10 @@ services:
             $maxBytes: '%id_sign_image.max_source_bytes%'
             $maxPixels: '%id_sign_image.max_source_pixels%'
 
-    IdSign\ImageBundle\Service\ImagickProcessor: ~
+    # Warnings (broken sources, ICC profiles LCMS rejects) go to the "id_sign_image" channel when MonologBundle is
+    # installed; without it the tag is ignored and the default logger is autowired.
+    IdSign\ImageBundle\Service\ImagickProcessor:
+        tags: [{ name: monolog.logger, channel: id_sign_image }]
 
     IdSign\ImageBundle\Service\ImageProcessorInterface:
         alias: IdSign\ImageBundle\Service\ImagickProcessor
@@ -56,8 +59,10 @@ services:
         arguments:
             $blurSize: '%id_sign_image.blur.size%'
             $blurQuality: '%id_sign_image.blur.quality%'
+        tags: [{ name: monolog.logger, channel: id_sign_image }]
 
-    IdSign\ImageBundle\Service\ImageMetadataReader: ~
+    IdSign\ImageBundle\Service\ImageMetadataReader:
+        tags: [{ name: monolog.logger, channel: id_sign_image }]
 
     IdSign\ImageBundle\Service\QualityResolver:
         arguments:

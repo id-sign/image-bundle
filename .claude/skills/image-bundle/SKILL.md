@@ -293,6 +293,11 @@ oversized sources before Imagick decodes anything. The image URL answers `413`; 
 `height` and no blur placeholder, like for a missing source. Raise `max_source_pixels` (or set `0`) for medium-format
 photography. Still configure ImageMagick's `policy.xml` — the bundle is not a substitute for it.
 
+A source whose header cannot be read (text saved as `.png`, a JPEG cut off before its image data) renders without
+`height` with `autoDimensions`/`fit="scale-down"`, is logged as a warning on every render that shows it, and its image
+URL answers 500. Bundle warnings go to the Monolog channel `id_sign_image` (registered by the bundle, route it with
+`channels: ['id_sign_image']` on a handler). Validate uploads with `Assert\Image(detectCorrupted: true)`.
+
 ### SVG XSS
 
 The controller sends SVG as `image/svg+xml` with `Content-Security-Policy: sandbox` and
@@ -397,6 +402,12 @@ $cacheStorage->deleteBySource('uploads/2024');        // everything below a dire
 ```
 
 Call it whenever a source image is replaced or deleted — cached variants are served without consulting the source.
+
+## Upgrading from v0.5.0 or earlier
+
+See "From v0.5.0 or earlier" in the bundle's UPGRADE.md. In short: a broken source (unreadable header) with
+`autoDimensions` or `fit="scale-down"` no longer takes the page down with a 500 — it renders without `height` and is
+logged as a warning; warnings go to the Monolog channel `id_sign_image` (ICC-profile warnings used to go to `app`).
 
 ## Upgrading from v0.4.0 or earlier
 

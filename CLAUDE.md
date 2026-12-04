@@ -532,6 +532,13 @@ once in `postMount()`) instead of signing URLs the SVG branch of the template ne
 - Missing or oversized source: on a `meta.json`/`blur.txt` cache miss both services call `ImageSourceInterface::exists()` first
   (one call per uncached image — mind the cost with a remote source); when it returns false the page renders without
   `height` and blur, and the image URL returns 404 from the controller
+- Broken source (`pingImage()` throws `ImagickException`: text with an image extension, a JPEG cut before its SOS
+  marker): `ImageMetadataReader` treats it like a missing source — `0×0` in memory only, no `meta.json`, so a replaced
+  file is picked up without `deleteBySource()` — and logs a warning on every render that shows it (a broken upload
+  has to be visible). The failed ping stops at the header, so the repeated attempt is cheap. Up to 0.5.0 the exception
+  went through the component: 500 for every page with `autoDimensions`/`scale-down` on that source. The controller
+  still answers 500 for its URL (it catches only `SourceTooLargeException`; a 4xx with a short-lived failure marker
+  was deferred).
 
 ### Blur placeholder
 
@@ -557,8 +564,9 @@ the processor's autorotation. Cached as `meta.json` in the source image's cache 
 (`{cache_path}/{src}/meta.json`), written atomically through `CacheStorageInterface::write()` (a temp file moved next
 to the target and renamed; no directory lock, see Image processing) and read without the storage's TTL; an empty or corrupt file (a reader that raced a non-atomic writer used to get `null` from
 `json_decode()` and a warning) counts as a miss and is rewritten. In-memory cache per request. Implements
-`ResetInterface` for FrankenPHP. A missing source (`exists()` false) yields `0×0` kept only in the in-memory cache — no
-`meta.json` is written, so a source uploaded later is picked up on the next request.
+`ResetInterface` for FrankenPHP. A missing source (`exists()` false), an oversized one (`SourceTooLargeException`) and a
+broken one (`ImagickException`, logged as a warning) yield `0×0` kept only in the in-memory cache — no `meta.json` is
+written, so a source uploaded or fixed later is picked up on the next request.
 
 Used by `auto_dimensions` and `fit="scale-down"` — with `auto_dimensions`, when only `width` is provided, height is
 calculated from the source aspect ratio; with `scale-down`, `resolveScaleDownDimensions()` decides whether the source
@@ -674,6 +682,15 @@ nothing is sniffed from the content.
 8. `BinaryFileResponse` with an explicit `Content-Type` (`FormatNegotiator::getMimeType()`; guessing would need
    `symfony/mime`, which the bundle does not require) and `Cache-Control: public, max-age=31536000, immutable`
 
+### Logging
+
+`ImagickProcessor`, `BlurPlaceholderGenerator` and `ImageMetadataReader` take an optional `?LoggerInterface` (autowired)
+and are tagged `monolog.logger` with channel `id_sign_image`, so an application can route, silence or alert on the
+bundle's warnings separately. MonologBundle's `LoggerChannelPass` swaps the autowired logger through a binding and
+creates the channel itself; without MonologBundle the tag is ignored and the default `logger` (if any) is used.
+Warnings: an ICC profile that cannot be converted, a source that cannot be read (a source above the limits is not
+logged — the controller answers 413 for it).
+
 ### FrankenPHP / worker mode
 
 - `ImagickProcessor`: `clear()` in `finally` block (no `destroy()` — deprecated)
@@ -719,7 +736,7 @@ the sole author.
 - Unit tests: `UrlSigner`, `FormatNegotiator`, `QualityResolver`, `CachePathResolver`, `SourceSizeValidator`,
   `ColorProfile`, `ExifInteroperability`, `LocalFilesystemSource`,
   `NamedImageSource`,
-  `SourcePath`, `IdSignImageExtension` (`sources`, `formats`, `device_sizes` and `format_quality` config, a container
+  `SourcePath`, `IdSignImageExtension` (`monolog.logger` channel tag on the logging services, `sources`, `formats`, `device_sizes` and `format_quality` config, a container
   compiled with an `%env()%` value per option, tagged
   registration, compiled-container wiring — needs `symfony/yaml`, cache directory holding a source or a watermark
   refused, `..` folded, `route_prefix` from a parameter),
@@ -728,13 +745,14 @@ the sole author.
   `pcntl_fork`, skipped when fork fails or without pcntl; a purge survives a file it cannot delete and does not count
   it),
   `SrcsetGenerator`,
-  `ImageComponent` (per-format quality, map prop),
+  `ImageComponent` (per-format quality, map prop, broken source with `autoDimensions`/`scale-down` renders without
+  height),
   `ImageUrlExtension`, `ImageUrlGenerator` (format gate, height/fit and `max_width` rules for width and height, SVG
   passthrough, quality resolved per negotiated format),
   `ImagickProcessor`
   (AVIF/WebP quality + AVIF lossless regression — skips when no AVIF encoder; + srcset breakpoint width; a watermark
   narrower than 1 px),
-  `ImageMetadataReader` (scale-down fit, EXIF orientation), `BlurPlaceholderGenerator` (EXIF orientation) —
+  `ImageMetadataReader` (scale-down fit, EXIF orientation, broken source → `0×0`, warning, nothing cached), `BlurPlaceholderGenerator` (EXIF orientation) —
   `ExifOrientation` is covered through these two
 - Functional test: `ImageController` — cache hit/miss, invalid path (400), invalid signature (403), missing source (
   404), source above `max_source_pixels`/`max_source_bytes` (413, nothing cached), cached variant of a deleted source
@@ -753,6 +771,8 @@ the sole author.
   Compact-ICC-Profiles), `tests/Fixtures/adobergb-r03.jpg` (same pixels, no profile, EXIF `InteropIndex=R03` written
   with exiftool — rgb(0,200,67) in sRGB), `tests/Fixtures/frames.gif` (two frames, 60x40 first and 1x1 last —
   `pingImage()` stops on the last frame; the all-frames `max_source_pixels` and first-frame tests),
+  `tests/Fixtures/not-an-image.png` (text — `pingImage()` fails with "improper image header"),
+  `tests/Fixtures/truncated.jpg` (`test.jpg` cut before its SOS marker — "missing SOS marker", IM6 and IM7),
   `tests/Fixtures/logo.svg`, `tests/Fixtures/watermark.png`
 
 ## Configuration reference
