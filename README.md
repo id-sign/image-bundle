@@ -228,6 +228,12 @@ Not handled, and taken as sRGB like browsers do: PNG files that declare their pr
 chunks, and AVIF/HEIC files whose colour space is given only by an `nclx` box without an ICC profile (`avifenc`,
 Pixelmator, Affinity; iPhone HEIC embeds a profile and is converted).
 
+### Animated images
+
+An animated GIF, APNG or animated WebP is processed from its first frame: every variant and the placeholder are
+still images, the animation is lost. (The source limits still count every frame, see
+[Decompression bombs](#decompression-bombs).) Serve an animation as a plain file outside the component.
+
 ## Component attributes
 
 | Attribute        | Type          | Required | Description                                                                  |
@@ -243,6 +249,16 @@ Pixelmator, Affinity; iPhone HEIC embeds a profile and is converted).
 | `lossless`       | bool          | no       | Use lossless encoding (WebP/AVIF only, overrides global config)              |
 
 All other attributes (`alt`, `class`, `id`, `loading`, `data-*`, `aria-*`, etc.) are passed through to the `<img>` tag.
+`sizes` is the exception: it goes on every `<source>` and on `<img>` (see [Picking sizes](#picking-sizes)).
+
+The bundle sets no `loading` itself. **The main image of the page** (the LCP element, typically a hero) gets
+`fetchpriority="high"` and never `loading="lazy"` — a lazy image waits for layout before it is requested. Images below
+the first screen get `loading="lazy"`.
+
+```twig
+<twig:Image src="uploads/hero.jpg" width="1920" height="800" fit="cover" sizes="100vw" fetchpriority="high" alt="…" />
+<twig:Image src="uploads/detail.jpg" width="800" autoDimensions loading="lazy" sizes="(min-width: 1024px) 33vw, 100vw" alt="…" />
+```
 
 Props are HTML attributes with the usual ux-twig-component rules: a plain `attr="…"` passes a string (`width="800"` is
 coerced to `int`), `:attr="…"` evaluates a Twig expression — needed for `false`, variables and anything that is not a
@@ -360,7 +376,10 @@ The display height in pixels. When omitted and auto dimensions is enabled (globa
 per-component via `autoDimensions` prop), the height is automatically calculated from the source image's aspect ratio.
 When both `width` and `height` are provided with a `fit` mode, the server produces an image with exactly these
 dimensions. Without `fit`, `height` is only the HTML attribute: the server resizes by `width` and keeps the source
-aspect ratio. A `height` below 1 or above `max_width` throws an `InvalidArgumentException` — the controller trusts the
+aspect ratio — so give it the source's ratio (or use `autoDimensions`). A `height` of another ratio reserves the wrong
+box: the layout shifts once the image loads (CLS), and with `sizes="auto"` the image is distorted instead; the same
+holds for `contain`, and for `scale-down` over a larger source, with a given `height`. In development the profiler
+warns about it ([Development warnings](#development-warnings)). A `height` below 1 or above `max_width` throws an `InvalidArgumentException` — the controller trusts the
 signature, and with `fit="cover"` a mistyped `height="60000"` would scale the source to cover that box before cropping.
 
 ### `autoDimensions`
@@ -1002,6 +1021,30 @@ php bin/console image:purge
 php bin/console image:purge --force
 ```
 
+### Writing and replacing source files
+
+The bundle assumes a source file appears complete. A page rendered while a JPEG or WebP is half written caches a
+half-empty variant, its dimensions (`meta.json`) and its placeholder for good (a half-written PNG gets "no
+placeholder"). So:
+
+- **Write sources atomically:** into a temporary file in the same directory as the target, then `rename()` it into
+  place. `UploadedFile::move()` is atomic only when `upload_tmp_dir` is on the same filesystem as the target — with
+  `/tmp` on tmpfs or in a container layer against a bind-mounted data directory, PHP copies and the file grows in
+  place. Then move it to a temporary name in the target directory first and rename it:
+
+  ```php
+  $tmpName = '.upload-'.bin2hex(random_bytes(8));
+  $uploadedFile->move($targetDir, $tmpName);
+  rename($targetDir.'/'.$tmpName, $targetDir.'/'.$fileName);
+  ```
+
+- **After replacing a file** under the same name, call `deleteBySource()` (see
+  [Programmatic cache invalidation](#programmatic-cache-invalidation)): variants, dimensions and placeholders of the old
+  file are served until then.
+
+A source that cannot be read (a broken upload) is logged as a warning on every render that shows it, on purpose —
+see [Logging](#logging).
+
 ### Purge a specific source image
 
 ```bash
@@ -1014,6 +1057,12 @@ php bin/console image:purge @reference/logo.png --force
 php bin/console image:purge uploads/2024 --force
 php bin/console image:purge @reference --force
 ```
+
+**Tip — upgrading ImageMagick:** a new ImageMagick (or new delegate libraries) does not invalidate the cache: variants
+and placeholders stay as the old version made them, which looks the same. When the change affects colours or formats —
+typically `lcms` installed where it was missing (see [Colour profiles and metadata](#colour-profiles-and-metadata)) —
+purge the cache with `image:purge --force`. The ImageMagick version is deliberately not part of the cache key: every
+upgrade would make page renders decode the sources again.
 
 ### Purge by age
 
