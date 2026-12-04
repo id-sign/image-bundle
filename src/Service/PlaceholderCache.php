@@ -258,6 +258,9 @@ final class PlaceholderCache implements ResetInterface
 
         if (self::BROKEN === $content) {
             // Within the retry window: no placeholder, no decode. After it: a miss, one more attempt (overwritten).
+            // is_file() above may have answered from PHP's stat cache, which outlives a request in worker mode (and
+            // PHP 8.2 keeps it across a touch()): the age must come from the file.
+            clearstatcache(true, $path);
             $modified = @filemtime($path);
 
             return false !== $modified && time() - $modified < self::BROKEN_RETRY_SECONDS ? null : false;
