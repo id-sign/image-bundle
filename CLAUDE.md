@@ -530,7 +530,7 @@ gain fields.
   attributes left after the props (ux-twig-component passes them; the `attributes` key is unpacked only after
   postMount, so the component reads it too, a direct attribute winning) and hands them to the resolver. A non-string
   `sizes` throws, as `ComponentAttributes::render()` did in 0.5. `sizes` goes to
-  every `<source>` (default `100vw`); `loading` is accepted for a `sizes="auto"` rule and not used yet.
+  every `<source>` and to `<img>` (see Srcset generation for the default).
 - **Placeholder only on request:** `resolve()` calls the generator only when `blur` (or `blur.enabled`) asks for it —
   ux-twig-component evaluates every exposed method eagerly, so this must be decided in the resolver. `blur="false"`
   on the component still cannot switch off `blur.enabled` (the prop is a plain bool, kept as in 0.5); the resolver's
@@ -563,8 +563,8 @@ removed for the same reason (it hid the client-side breakage).
 - `:watermark="false"` — disable watermark even if `default_watermark` is set
 - Omitted (null) — use `default_watermark` from config
 
-**All other attributes** pass through to `<img>` via `{{ attributes }}` — `alt`, `class`, `id`, `loading`, `sizes`,
-`data-*`, `aria-*`, etc.
+**All other attributes** pass through to `<img>` via `{{ attributes }}` — `alt`, `class`, `id`, `loading`,
+`data-*`, `aria-*`, etc. `sizes`, `style` and `data-blur-placeholder` are printed from `image` (once each).
 
 **Default:** `decoding="async"` (overridable). No default `loading` attribute. `<img>` with a placeholder gets
 `data-blur-placeholder=""`.
@@ -732,7 +732,25 @@ after negotiation there.
 `width`. Heights are proportionally calculated when `height` is provided — `ceil()` for `contain`/`scale-down`,
 `round()` for `cover`, always ≥ 1 px. Bestfit shrinks to the tighter box side, so a rounded-down height would deliver a
 candidate narrower than its `w` descriptor; `cover` crops to the box exactly. The main `width` is always included as
-the largest entry. Default `sizes` attribute: `100vw`.
+the largest entry.
+
+**`sizes`** goes on every `<source>` and on `<img>` with one value: `auto` on a `<source>` applies only when `<img>`
+has it too (Chrome 158 ignored a `<source>`-only `auto` and used `100vw`); up to 0.5 the template consumed `sizes`
+through `attributes.render()`, so `<img>` got it only with a blur placeholder (`attributes.without('style')` clones
+and the clone forgets what was rendered). SVG gets none. Default, decided in
+`ImageAttributesResolver::defaultSizes()`: `auto, 100vw` when no `sizes` is given, `loading` is `lazy` (ASCII
+case-insensitive, no trimming — an enumerated attribute) and the file's aspect ratio is known; otherwise `100vw`.
+"Known" is a flag set in `resolve()` where it becomes true, not derived from `fit`/`height` afterwards: a height
+computed from the source (`autoDimensions`, also with `contain`/`scale-down`), `scale-down` replacing the dimensions
+with the source's, `cover` with a height. Not known: `height` without `fit` (a hint), `contain` with a given height,
+`scale-down` with a given height over a larger source (the file has the source ratio, not the box's). Why the
+conditions: browsers apply `sizes="auto"` only to lazy images, and the UA rule `img:is([sizes="auto" i],
+[sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px }` lays the image out from
+`width`/`height` alone — a wrong ratio squashes or distorts it. Measured: a 400 px column picked 480w with `auto`,
+1280w with `100vw`. No config switch: per image `sizes` turns it off, app-wide a decorator of the resolver (README) —
+a config key is reserved for behaviour that needs the application's cooperation outside PHP (`blur.transparent`). The
+rule uses only what `resolve()` already has; no extra metadata read. One-off cost: after the deploy browsers request
+smaller breakpoints that are not cached yet — a wave of encodes.
 
 ### Controller
 

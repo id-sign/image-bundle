@@ -53,13 +53,27 @@ good). Check what this changes for you:
   (your `style` is appended) and `data-blur-placeholder=""`, a hook for scripts and CSS. No `onload`, no `filter`.
 - `sizes`, `style` and `data-blur-placeholder` are printed once: values you give on the component are merged (`style`)
   or used by the bundle (`sizes`); a `data-blur-placeholder` you give is dropped — the bundle sets it.
-- With a blur placeholder, a `sizes` attribute is no longer repeated on `<img>` (0.5 did it only in that case, as a
-  side effect; an `<img>` without `srcset` ignores it). It stays on every `<source>`. `sizes` given inside the
-  `attributes` key (`{{ component('Image', {…, attributes: {sizes: '50vw'}}) }}`) reaches the `<source>` elements as
-  before.
+- `sizes` given inside the `attributes` key (`{{ component('Image', {…, attributes: {sizes: '50vw'}}) }}`) is used as
+  before; see `sizes` below for where it is printed now.
 - The component template renders from one variable, `image` (`ImageAttributes`, see below). The variables of 0.5 —
   `sources`, `fallbackSrc`, `svgSrc`, `resolvedHeight`, `showBlur`, `blurDataUri` — are gone. Overriding the bundle
   template (`templates/bundles/IdSignImageBundle/`) is not a promised API; an override has to be rewritten on `image`.
+
+### `sizes`
+
+- `sizes` now goes on `<img>` too, with the value of the `<source>` elements. Up to 0.5 the template consumed it and
+  `<img>` got it only with a blur placeholder (as a side effect), so elsewhere a `sizes="auto, …"` you wrote did not
+  work (browsers ignore `auto` on a `<source>` unless `<img>` has it). Mind the other side: browsers lay out an `<img>`
+  whose `sizes` starts with `auto` from its `width`/`height` alone (`contain: size`, 300×150 without them), lazy or
+  not — one written by hand without a `height` of the file's real ratio, harmless until now, squashes or distorts the
+  image after the upgrade.
+- Without `sizes` the default is `auto, 100vw` when the image is `loading="lazy"` and the bundle knows the file's
+  aspect ratio (`fit="cover"` with a height, a height from `autoDimensions`, `scale-down` with a source that fits the
+  box); otherwise `100vw` as before. Such lazy images then download the candidate for their laid-out width instead of
+  the viewport's — usually a smaller one: expect **a wave of encodes** for breakpoints not cached yet after the deploy
+  (noticeable on a large site, controller mode included). Images with their own `sizes` are not affected; to keep
+  `100vw` everywhere, decorate `ImageAttributesResolverInterface` (README, Picking sizes).
+- SVG images get no `sizes` (a given one is dropped; without `srcset` it meant nothing).
 
 ### Configuration
 

@@ -6,8 +6,8 @@
             src="{{ image.src }}"
             width="{{ image.width }}"
             {% if image.height %}height="{{ image.height }}"{% endif %}
-            {# no placeholder for SVG, so no data-blur-placeholder either #}
-            {{ attributes.without('data-blur-placeholder').defaults(image.attributes) }}
+            {# no srcset, no placeholder: neither sizes nor data-blur-placeholder #}
+            {{ attributes.without('sizes', 'data-blur-placeholder').defaults(image.attributes) }}
     />
 {% else %}
     <picture>
@@ -22,6 +22,8 @@
                 src="{{ image.src }}"
                 width="{{ image.width }}"
                 {% if image.height %}height="{{ image.height }}"{% endif %}
+                {# the same value as every <source>: sizes="auto" on a <source> applies only when <img> has it too #}
+                sizes="{{ image.sizes }}"
                 {% if image.placeholder %}
                     style="{{ image.placeholderCss }}{{ attributes.render('style') }}"
                     {{ attributes.without('sizes', 'style', 'data-blur-placeholder').defaults(image.imgAttributes) }}

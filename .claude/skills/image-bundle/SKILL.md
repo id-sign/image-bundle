@@ -87,12 +87,18 @@ blurry image, oversized `width` = wasted bandwidth on mobile (but srcset mitigat
 
 `sizes` tells the browser how wide the image will render at each viewport size — the browser multiplies that against
 DPR and picks the smallest srcset candidate ≥ that target. Without a correct `sizes`, responsive `srcset` is wasted
-bandwidth: the default `sizes="100vw"` makes every browser download the largest candidate regardless of actual render
-size.
+bandwidth: `sizes="100vw"` makes every browser download the full-viewport candidate regardless of actual render size.
+
+Default without `sizes`: `auto, 100vw` when `loading="lazy"` AND the file's aspect ratio is known (`fit="cover"` with a
+height, a height from `autoDimensions`, `scale-down` with a source that fits the box); otherwise `100vw`. `auto` picks
+by the laid-out width (Chrome 126+, Firefox 150+; Safari falls back to `100vw`). It needs lazy loading and a `height`
+with the file's real ratio — the UA stylesheet sizes such an `<img>` from width/height (`contain: size`), so a mere
+height hint squashes or distorts it; the same applies to a hand-written `sizes="auto, …"`. App-wide opt-out: decorate
+`ImageAttributesResolverInterface` and `withSizes('100vw')` when `$sizes` was null.
 
 Always set `sizes` to match the real CSS layout. Common patterns:
 
-- **Full-bleed (edge-to-edge):** `sizes="100vw"` (bundle default — only correct if the image truly spans the viewport).
+- **Full-bleed (edge-to-edge):** `sizes="100vw"` (only correct if the image truly spans the viewport).
 - **Fixed max-width container with full-bleed mobile:** `sizes="(min-width: 1280px) 1280px, 100vw"`.
 - **Grid column, breakpoint-dependent:** `sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"`.
 - **Fixed pixel size regardless of viewport:** `sizes="400px"`.
@@ -105,7 +111,7 @@ Must align with `width`:
   stretched. Fix: raise `width` to match the largest viewport the image will reach, OR narrow `sizes` to reflect the
   real layout (e.g. `sizes="500px"` if the image is actually capped at 500px CSS).
 
-Pass `sizes` as any other attribute — it propagates to every `<source>` and `<img>` via `{{ attributes }}`:
+Pass `sizes` as any other attribute — it goes to every `<source>` and to `<img>` (SVG: none):
 
 ```twig
 <twig:Image src="uploads/hero.jpg" width="1920" sizes="(min-width: 1280px) 1280px, 100vw" alt="…" class="w-full h-auto" />
@@ -426,7 +432,8 @@ and `$resolver->resolve(…)` return `ImageAttributes` (`src`, `width`, `height`
 ```
 
 - Client code sets every entry of `placeholderStyle` with `el.style.setProperty(property, value)`, never by
-  concatenating style text, and every entry of `attributes` (`data-blur-placeholder` included) on `<img>`.
+  concatenating style text, every entry of `attributes` (`data-blur-placeholder` included) on `<img>`, and `sizes` on
+  every `<source>` and on `<img>` too (`auto` on a `<source>` alone is ignored).
 - `image-set()` backgrounds: one width per format from `image_url(src, 1920, format: 'avif'|'webp'|'jpeg')` — it
   selects by type and density, not width.
 - `image_placeholder(src)`: the placeholder alone (ignores `blur.enabled`), `null` for SVG/missing/broken/oversized or
@@ -457,7 +464,9 @@ placeholder is blurred on the server (no `filter`/`onload`, `data-blur-placehold
 lose it unless `blur.transparent` (+ own script), `blur.size` = longer side, `blur.quality` default 90, cache file
 `placeholder-{key}.txt` (old `blur.txt` stays until purge, one-off regeneration after deploy), custom placeholders via
 `PlaceholderGeneratorInterface` (`BlurPlaceholderGenerator` is its final default, no longer called directly); the
-component template variables are now just `image`; `ImageComponent`'s constructor changed.
+component template variables are now just `image`; `ImageComponent`'s constructor changed; `sizes` now also on `<img>`
+and defaults to `auto, 100vw` for lazy images with a known aspect ratio (encoding wave after deploy; a hand-written
+`sizes="auto…"` now applies — it needs a `height` with the file's ratio).
 
 ## Upgrading from v0.4.0 or earlier
 

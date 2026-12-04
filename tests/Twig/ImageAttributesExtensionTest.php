@@ -122,7 +122,7 @@ class ImageAttributesExtensionTest extends TestCase
         $html = self::normalizeHtml(self::renderComponent($this->component($container), ['src' => 'test.jpg', 'width' => 640, 'alt' => '']));
         $json = $this->twig($container, "{{ image_attributes('test.jpg', 640)|json_encode|raw }}");
 
-        self::assertSame(2, substr_count($html, 'sizes="42vw"'), 'every <source>');
+        self::assertSame(3, substr_count($html, 'sizes="42vw"'), 'every <source> and <img>');
         self::assertStringContainsString('style="background-image:url(&quot;'.self::PNG.'&quot;);', $html);
         self::assertStringContainsString(' data-blur-placeholder=""', $html);
 

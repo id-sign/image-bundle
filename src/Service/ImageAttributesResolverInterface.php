@@ -13,7 +13,8 @@ interface ImageAttributesResolverInterface
 {
     /**
      * Arguments as the <twig:Image> props of the same name; null takes the bundle configuration. $sizes is the sizes
-     * attribute (null = the bundle's default), $loading the loading attribute the image is rendered with.
+     * attribute (null = the bundle's default: "auto, 100vw" for a lazy image whose file aspect ratio is known, else
+     * "100vw"), $loading the loading attribute the image is rendered with.
      *
      * @param int|array<string, int>|null $quality
      *
