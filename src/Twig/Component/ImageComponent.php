@@ -110,11 +110,6 @@ class ImageComponent
         return $this->image ?? throw new \LogicException('The Image component is not mounted yet.');
     }
 
-    /**
-     * The variables below are what the 0.5 template read; kept for application overrides of the template. They are
-     * read from getImage(), so a decorator of the resolver changes them too.
-     */
-    #[ExposeInTemplate('resolvedHeight')]
     public function getResolvedHeight(): ?int
     {
         return $this->getImage()->height;
@@ -128,34 +123,19 @@ class ImageComponent
     /**
      * @return list<array{type: string, srcset: string}>
      */
-    #[ExposeInTemplate('sources')]
     public function getSources(): array
     {
         return $this->getImage()->sources;
     }
 
-    #[ExposeInTemplate('fallbackSrc')]
     public function getFallbackSrc(): string
     {
         return $this->svg ? '' : $this->getImage()->src;
     }
 
-    #[ExposeInTemplate('svgSrc')]
     public function getSvgSrc(): string
     {
         return $this->svg ? $this->getImage()->src : '';
-    }
-
-    #[ExposeInTemplate('showBlur')]
-    public function getShowBlur(): bool
-    {
-        return $this->getImage()->hasPlaceholder();
-    }
-
-    #[ExposeInTemplate('blurDataUri')]
-    public function getBlurDataUri(): ?string
-    {
-        return $this->getImage()->placeholder?->getDataUri();
     }
 
     /**

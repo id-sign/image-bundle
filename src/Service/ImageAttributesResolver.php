@@ -20,7 +20,7 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
     public function __construct(
         private readonly SrcsetGenerator $srcsetGenerator,
         private readonly CachePathResolver $cachePathResolver,
-        private readonly BlurPlaceholderGenerator $blurGenerator,
+        private readonly PlaceholderCache $placeholders,
         private readonly ImageMetadataReader $metadataReader,
         private readonly QualityResolver $qualityResolver,
         private readonly ImageUrlGenerator $urlGenerator,
@@ -94,12 +94,8 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
         $fallbackFormat = FormatNegotiator::getFallbackFormat(pathinfo($src, \PATHINFO_EXTENSION));
         $fallbackPath = $this->cachePathResolver->resolve($src, $width, $processingHeight, $fit, $this->qualityResolver->resolve($fallbackFormat, $quality), $fallbackFormat, $resolvedWatermark, $resolvedLossless);
 
-        // Only when the image asks for one: generate() reads blur.txt or decodes the source.
-        $placeholder = null;
-        if ($blur ?? $this->blurEnabled) {
-            $dataUri = $this->blurGenerator->generate($src);
-            $placeholder = '' !== $dataUri ? Placeholder::fromDataUri($dataUri) : null;
-        }
+        // Only when the image asks for one: a cache miss decodes the source.
+        $placeholder = ($blur ?? $this->blurEnabled) ? $this->placeholders->get($src) : null;
 
         return new ImageAttributes(
             $this->routePrefix.'/'.CachePathResolver::encodeForUrl($fallbackPath),

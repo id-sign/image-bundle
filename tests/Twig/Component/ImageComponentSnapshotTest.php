@@ -6,11 +6,13 @@ namespace IdSign\ImageBundle\Tests\Twig\Component;
 
 use IdSign\ImageBundle\Cache\CachePathResolver;
 use IdSign\ImageBundle\Cache\LocalFilesystemCacheStorage;
-use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
 use IdSign\ImageBundle\Service\FormatNegotiator;
 use IdSign\ImageBundle\Service\ImageAttributesResolver;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
 use IdSign\ImageBundle\Service\ImageUrlGenerator;
+use IdSign\ImageBundle\Service\Placeholder;
+use IdSign\ImageBundle\Service\PlaceholderCache;
+use IdSign\ImageBundle\Service\PlaceholderGeneratorInterface;
 use IdSign\ImageBundle\Service\QualityResolver;
 use IdSign\ImageBundle\Service\SourceSizeValidator;
 use IdSign\ImageBundle\Service\SrcsetGenerator;
@@ -26,7 +28,8 @@ use PHPUnit\Framework\TestCase;
  *
  * Rendered through RendersImageComponent; whitespace is collapsed before the comparison. The blur placeholder is a
  * fixed stub: the JPEG bytes differ between ImageMagick 6
- * and 7, BlurPlaceholderGeneratorTest covers them.
+ * and 7, BlurPlaceholderGeneratorTest covers them; the cache around the generator is the real one (a missing source
+ * gets none).
  */
 class ImageComponentSnapshotTest extends TestCase
 {
@@ -65,6 +68,9 @@ class ImageComponentSnapshotTest extends TestCase
         yield 'blur-sizes' => [['src' => 'test.jpg', 'width' => 640, 'blur' => true, 'sizes' => '50vw', 'alt' => '']];
         // ux-twig-component unpacks the "attributes" key only after postMount(); a direct attribute wins.
         yield 'attributes-key' => [['src' => 'test.jpg', 'width' => 640, 'attributes' => ['sizes' => '50vw', 'loading' => 'lazy', 'class' => 'a'], 'class' => 'b', 'alt' => '']];
+        // sizes, style and data-blur-placeholder come from the value object only, each printed once.
+        yield 'blur-own-attributes' => [['src' => 'test.jpg', 'width' => 640, 'blur' => true, 'sizes' => '50vw', 'style' => 'border:0', 'data-blur-placeholder' => 'x', 'alt' => '']];
+        yield 'own-placeholder-attribute' => [['src' => 'test.jpg', 'width' => 640, 'data-blur-placeholder' => 'x', 'style' => 'border:0', 'alt' => '']];
         yield 'blur-missing-source' => [['src' => 'missing.jpg', 'width' => 640, 'blur' => true, 'alt' => '']];
         yield 'scale-down' => [['src' => 'test.jpg', 'width' => 800, 'height' => 600, 'fit' => 'scale-down', 'alt' => '']];
         yield 'scale-down-larger-source' => [['src' => 'detailed.jpg', 'width' => 300, 'height' => 200, 'fit' => 'scale-down', 'alt' => '']];
@@ -94,6 +100,14 @@ class ImageComponentSnapshotTest extends TestCase
 
         self::assertFileExists($file);
         self::assertSame(rtrim((string) file_get_contents($file), "\n"), $html);
+
+        // An HTML parser keeps the first of two equal attributes: whether the user or a decorator won would depend on
+        // the order in the template.
+        preg_match_all('/<(?:img|source)\b[^>]*>/', $html, $tags);
+        foreach ($tags[0] as $tag) {
+            preg_match_all('/\s([a-z-]+)=/', $tag, $names);
+            self::assertSame(array_unique($names[1]), $names[1], 'attribute printed twice in '.$tag);
+        }
     }
 
     /**
@@ -109,19 +123,18 @@ class ImageComponentSnapshotTest extends TestCase
     {
         $resolver = new CachePathResolver(new UrlSigner('test-secret'));
         $qualityResolver = new QualityResolver(80, ['webp' => 75]);
-        $blur = $this->createStub(BlurPlaceholderGenerator::class);
-        $blur->method('generate')->willReturnCallback(static fn (string $src): string => 'missing.jpg' === $src ? '' : self::BLUR);
+        $generator = $this->createStub(PlaceholderGeneratorInterface::class);
+        $generator->method('generate')->willReturn(Placeholder::fromDataUri(self::BLUR));
+        $generator->method('getCacheKey')->willReturn('snapshot');
+        $source = new LocalFilesystemSource(__DIR__.'/../../Fixtures');
+        $storage = new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770);
 
         return new ImageComponent(
             new ImageAttributesResolver(
                 new SrcsetGenerator($resolver, [320, 640, 1080, 1920], '/_image'),
                 $resolver,
-                $blur,
-                new ImageMetadataReader(
-                    new LocalFilesystemSource(__DIR__.'/../../Fixtures'),
-                    new SourceSizeValidator(0),
-                    new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770),
-                ),
+                new PlaceholderCache($generator, $source, new SourceSizeValidator(0), $storage),
+                new ImageMetadataReader($source, new SourceSizeValidator(0), $storage),
                 $qualityResolver,
                 new ImageUrlGenerator($resolver, new FormatNegotiator(['avif', 'webp']), $qualityResolver, '/_image', 4096),
                 ['avif', 'webp'],

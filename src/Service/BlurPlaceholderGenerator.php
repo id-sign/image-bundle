@@ -4,143 +4,117 @@ declare(strict_types=1);
 
 namespace IdSign\ImageBundle\Service;
 
-use IdSign\ImageBundle\Cache\CacheStorageInterface;
 use IdSign\ImageBundle\Source\ImageSourceInterface;
 use Psr\Log\LoggerInterface;
-use Symfony\Contracts\Service\ResetInterface;
 
-class BlurPlaceholderGenerator implements ResetInterface
+/**
+ * The default placeholder: the source shrunk to blur.size px on its longer side, enlarged 4× with a Gaussian filter and
+ * blurred, as a JPEG (4:4:4). The blur is in the bitmap, so the browser only stretches it as a background — no CSS
+ * filter, no script; an opaque image covers it once loaded.
+ *
+ * A source with transparent pixels gets no placeholder (it would show through), unless blur.transparent is on — then
+ * the application removes the background after load with its own script.
+ */
+final class BlurPlaceholderGenerator implements PlaceholderGeneratorInterface
 {
-    /** @var array<string, string> */
-    private array $cache = [];
+    /**
+     * Raised with every change of the output for the same settings (filter, sigma, format): part of the cache key.
+     */
+    private const ENCODING_VERSION = 'v1';
+
+    /**
+     * The bitmap is the sample enlarged this many times; the sigma scales with it (3 for a 40 px bitmap).
+     */
+    private const SCALE = 4;
 
     public function __construct(
         private readonly ImageSourceInterface $imageSource,
-        private readonly SourceSizeValidator $sourceSizeValidator,
-        private readonly CacheStorageInterface $cacheStorage,
         private readonly int $blurSize,
         private readonly int $blurQuality,
+        private readonly bool $blurTransparent = false,
         private readonly ?LoggerInterface $logger = null,
     ) {
     }
 
-    /**
-     * Generate a base64-encoded data URI for a blur placeholder.
-     */
-    public function generate(string $src): string
+    public function getCacheKey(): string
     {
-        if (isset($this->cache[$src])) {
-            return $this->cache[$src];
-        }
-
-        $cachePath = $src.'/blur.txt';
-        $dataUri = $this->readCache($cachePath);
-
-        if (null === $dataUri) {
-            // Not written to disk, so a source uploaded later is picked up after reset().
-            if (!$this->imageSource->exists($src)) {
-                return $this->cache[$src] = '';
-            }
-
-            try {
-                $dataUri = $this->createBlurDataUri($src);
-            } catch (SourceTooLargeException) {
-                // Like a missing source: no placeholder, the image URL answers 413.
-                return $this->cache[$src] = '';
-            }
-
-            // Atomic through the storage (staged next to the target, then rename()): a concurrent reader never sees
-            // a truncated file. Deliberately without the directory lock, which the controller holds for the whole
-            // encode of a variant — a page render must not wait for that; two workers writing the same placeholder
-            // twice is harmless.
-            $this->cacheStorage->write($cachePath, self::stage($dataUri));
-        }
-
-        return $this->cache[$src] = $dataUri;
+        return self::ENCODING_VERSION.'-'.$this->blurSize.'-'.$this->blurQuality.($this->blurTransparent ? '-t' : '');
     }
 
-    public function reset(): void
-    {
-        $this->cache = [];
-    }
-
-    /**
-     * Read without the storage's TTL (see ImageMetadataReader::readCache()). An invalid cache path counts
-     * as a miss; an empty/corrupt file is deleted and rewritten.
-     */
-    private function readCache(string $cachePath): ?string
-    {
-        try {
-            $path = $this->cacheStorage->getAbsolutePath($cachePath);
-        } catch (\InvalidArgumentException) {
-            return null;
-        }
-
-        if (!is_file($path)) {
-            return null;
-        }
-
-        $dataUri = (string) file_get_contents($path);
-
-        // The check Placeholder::fromDataUri() runs at render time: a file that would fail it there (truncated,
-        // an unknown type) is a miss and gets rewritten, instead of an exception on every render.
-        try {
-            Placeholder::fromDataUri($dataUri);
-        } catch (\InvalidArgumentException) {
-            $this->cacheStorage->delete($cachePath);
-
-            return null;
-        }
-
-        return $dataUri;
-    }
-
-    /**
-     * A temp file with $content for CacheStorageInterface::write(), which moves it into the cache.
-     */
-    private static function stage(string $content): string
-    {
-        $tmp = tempnam(sys_get_temp_dir(), 'id_sign_image_');
-        if (false === $tmp || false === file_put_contents($tmp, $content)) {
-            throw new \RuntimeException('Failed to stage the blur placeholder for the cache.');
-        }
-
-        return $tmp;
-    }
-
-    private function createBlurDataUri(string $src): string
+    public function generate(string $src): ?Placeholder
     {
         $sourcePath = $this->imageSource->getAbsolutePath($src);
-        $this->sourceSizeValidator->assertFits($sourcePath);
-
         $imagick = new \Imagick();
 
         try {
-            // Header only: a non-JPEG source is decoded in full below, so the pixel limit must be checked first.
-            $imagick->pingImage($sourcePath);
-            $this->sourceSizeValidator->assertPingedFits($imagick, $sourcePath);
+            // The cache around the generator has pinged already (pixel limit); repeated here, at ~0.04 ms on a cache
+            // miss, so that a direct call keeps the contract: a broken header is temporary, nothing to cache.
+            try {
+                $imagick->pingImage($sourcePath);
+            } catch (\ImagickException $e) {
+                throw UnreadableSourceException::forSource($src, $e);
+            }
             $imagick->clear();
 
-            // jpeg:size hints libjpeg to decode at roughly this target, letting it use
-            // IDCT scaling (1/2, 1/4, 1/8) instead of decoding the full image. Ineffective
-            // for non-JPEG inputs but harmless — Imagick silently ignores the hint.
-            $hint = ($this->blurSize * 8).'x';
-            $imagick->setOption('jpeg:size', $hint);
-            $imagick->readImage($sourcePath.'[0]'); // first frame only, see ImagickProcessor
+            // libjpeg scales by 1/2, 1/4 or 1/8 while decoding when the hint allows; ignored by other formats.
+            $hint = $this->blurSize * 8;
+            $imagick->setOption('jpeg:size', $hint.'x'.$hint);
+
+            try {
+                $imagick->readImage($sourcePath.'[0]'); // first frame only, see ImagickProcessor
+            } catch (\ImagickException $e) {
+                // The header was fine, the body is not (a PNG cut in half): decoding it on every render is expensive,
+                // so "no placeholder" is cached. A replaced file is picked up after deleteBySource().
+                $this->logger?->warning('The source image "{src}" cannot be decoded, it gets no placeholder: {message}', [
+                    'src' => $src,
+                    'message' => $e->getMessage(),
+                    'exception' => $e,
+                ]);
+
+                return null;
+            }
+
             ColorProfile::tagFromExif($imagick);
             ExifOrientation::autoRotate($imagick);
-            $imagick->thumbnailImage($this->blurSize, 0);
-            // thumbnailImage() keeps the ICC profile; convert the 10 px result so the placeholder has the colours
-            // of the processed variant, then strip.
+
+            // On the fully decoded source: small transparent corners average away in a 10 px sample. IsImageOpaque()
+            // returns at once for an image without alpha and stops at the first transparent pixel otherwise; IM 6
+            // answers "true", IM 7 "True". getImageAlphaChannel() is true for an opaque RGBA PNG too. Unknown (false)
+            // counts as transparent: a missing placeholder is harmless, one showing through is not.
+            if (!$this->blurTransparent) {
+                $opaque = $imagick->identifyFormat('%[opaque]');
+                if (false === $opaque || 0 !== strcasecmp($opaque, 'true')) {
+                    return null;
+                }
+            }
+
+            // The longer side: a tall screenshot or infographic would otherwise blow the bitmap (and the HTML) up.
+            $imagick->thumbnailImage($this->blurSize, $this->blurSize, true);
+            // Cheaper on the sample than on the enlarged bitmap; thumbnailImage() keeps the ICC profile.
             ColorProfile::normalizeToSrgb($imagick, $this->logger);
+
+            if ($this->blurTransparent && $imagick->getImageAlphaChannel()) {
+                // JPEG has no alpha: flatten onto white rather than onto whatever colour the transparent pixels hold.
+                $imagick->setImageBackgroundColor('white');
+                $imagick->setImageAlphaChannel(\Imagick::ALPHACHANNEL_REMOVE);
+            }
+
+            // Exact dimensions (no bestfit), a Gaussian filter — ImageMagick's default (Mitchell/Lanczos) leaves a grid.
+            $imagick->resizeImage($imagick->getImageWidth() * self::SCALE, $imagick->getImageHeight() * self::SCALE, \Imagick::FILTER_GAUSSIAN, 1);
+            // Without "edge" the blur pulls in black or transparent pixels from outside: dark, fading borders.
+            $imagick->setImageVirtualPixelMethod(\Imagick::VIRTUALPIXELMETHOD_EDGE);
+            $imagick->blurImage(0, 0.3 * $this->blurSize);
+
+            $imagick->stripImage();
             $imagick->setImageFormat('JPEG');
             $imagick->setImageCompressionQuality($this->blurQuality);
-            $imagick->stripImage();
+            // 4:4:4: subsampled chroma stretched ~25× shows as colour blocks.
+            $imagick->setSamplingFactors(['1x1', '1x1', '1x1']);
             $blob = $imagick->getImageBlob();
         } finally {
             $imagick->clear();
         }
 
-        return 'data:image/jpeg;base64,'.base64_encode($blob);
+        return Placeholder::fromBinary('image/jpeg', $blob);
     }
 }

@@ -7,7 +7,8 @@ namespace IdSign\ImageBundle\Service;
 /**
  * A placeholder image as a data URI, checked when it is created: a MIME type from MIME_TYPES and a base64 body. That is
  * what makes it safe inside an inline style — url(…) cannot be left from a body of [A-Za-z0-9+/=], whatever produced
- * it. There is no public constructor; every instance passes the check.
+ * it. There is no public constructor; every instance passes the check. A generator returns fromBinary() (the bundle
+ * encodes), the cache reads fromDataUri().
  */
 final class Placeholder implements \Stringable
 {
@@ -19,6 +20,25 @@ final class Placeholder implements \Stringable
         private readonly string $dataUri,
         private readonly string $mimeType,
     ) {
+    }
+
+    /**
+     * @param string $mimeType one of MIME_TYPES
+     * @param string $data     the image file (binary), e.g. a JPEG
+     *
+     * @throws \InvalidArgumentException for a type outside MIME_TYPES or empty data
+     */
+    public static function fromBinary(string $mimeType, string $data): self
+    {
+        if (!\in_array($mimeType, self::MIME_TYPES, true)) {
+            throw new \InvalidArgumentException(\sprintf('A placeholder must be of type %s, got "%s".', implode(', ', self::MIME_TYPES), self::excerpt($mimeType)));
+        }
+
+        if ('' === $data) {
+            throw new \InvalidArgumentException('A placeholder cannot be empty; return null for "no placeholder".');
+        }
+
+        return new self('data:'.$mimeType.';base64,'.base64_encode($data), $mimeType);
     }
 
     /**

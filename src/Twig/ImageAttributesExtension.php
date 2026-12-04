@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace IdSign\ImageBundle\Twig;
 
-use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
 use IdSign\ImageBundle\Service\ImageAttributes;
 use IdSign\ImageBundle\Service\ImageAttributesResolverInterface;
 use IdSign\ImageBundle\Service\ImageUrlGenerator;
 use IdSign\ImageBundle\Service\Placeholder;
+use IdSign\ImageBundle\Service\PlaceholderCache;
 use IdSign\ImageBundle\Source\SourcePath;
 use Twig\Extension\AbstractExtension;
 use Twig\TwigFunction;
@@ -22,7 +22,7 @@ class ImageAttributesExtension extends AbstractExtension
     public function __construct(
         private readonly ImageAttributesResolverInterface $attributesResolver,
         private readonly ImageUrlGenerator $urlGenerator,
-        private readonly BlurPlaceholderGenerator $blurGenerator,
+        private readonly PlaceholderCache $placeholders,
     ) {
     }
 
@@ -61,20 +61,14 @@ class ImageAttributesExtension extends AbstractExtension
     }
 
     /**
-     * The placeholder of a source whatever blur.enabled says, null for SVG and when there is none (missing source).
-     * Prints as its data URI. Comes from the placeholder generator, not through the resolver: a decorator of
-     * ImageAttributesResolverInterface does not see this call.
+     * The placeholder of a source whatever blur.enabled says; null for SVG and when there is none (missing, broken or
+     * oversized source, a transparent one by default). Prints as its data URI. From the placeholder generator (a
+     * decorator of PlaceholderGeneratorInterface applies), not through ImageAttributesResolverInterface.
      */
     public function imagePlaceholder(string $src): ?Placeholder
     {
         $src = SourcePath::normalize($src);
 
-        if (SourcePath::isSvg($src)) {
-            return null;
-        }
-
-        $dataUri = $this->blurGenerator->generate($src);
-
-        return '' !== $dataUri ? Placeholder::fromDataUri($dataUri) : null;
+        return SourcePath::isSvg($src) ? null : $this->placeholders->get($src);
     }
 }

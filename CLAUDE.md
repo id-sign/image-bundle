@@ -52,7 +52,10 @@ src/
 │   ├── FormatNegotiator.php
 │   ├── ImageUrlGenerator.php
 │   ├── SrcsetGenerator.php
+│   ├── PlaceholderGeneratorInterface.php
 │   ├── BlurPlaceholderGenerator.php
+│   ├── PlaceholderCache.php
+│   ├── UnreadableSourceException.php
 │   ├── ImageMetadataReader.php
 │   ├── ImageAttributesResolverInterface.php
 │   ├── ImageAttributesResolver.php
@@ -197,7 +200,7 @@ parsed integers, so up to 0.4 `_0800_`, `_00800_`, … each verified like `_800_
 file — unlimited variants from one public URL.
 
 Source path (`src`) is the first path segment — this means all cached data for a source image (variants, `meta.json`,
-`blur.txt`) live under the same directory prefix. `deleteBySource('uploads/photo.jpg')` = delete the
+`placeholder-{key}.txt`) live under the same directory prefix. `deleteBySource('uploads/photo.jpg')` = delete the
 `uploads/photo.jpg/` directory, which removes everything at once. This colocation is intentional — if metadata or blur
 cache were stored elsewhere, `deleteBySource()` would need to know about and clean up multiple locations. SVG files are
 cached as a single file at `{src}` (no variants directory), so `deleteBySource('icons/logo.svg')` deletes the file
@@ -248,7 +251,7 @@ Sources are named. The `ImageSourceInterface` alias points to `NamedImageSource`
 `@name/rest` to the source `name` (a `ServiceLocator` of services tagged `id_sign_image.source`, indexed by their
 `name` attribute) and paths without a prefix to the `default` source (constructor argument bound to the alias
 `id_sign_image.source.default`, which points to `LocalFilesystemSource`). The prefix stays part of `src` everywhere
-else — URL, HMAC payload, cache directory, `meta.json`/`blur.txt` location, `image:purge` — so no other layer knows
+else — URL, HMAC payload, cache directory, `meta.json`/placeholder location, `image:purge` — so no other layer knows
 about sources, and `@reference/logo.png` and `logo.png` can never share a cache entry.
 
 `SourcePath::normalize()` strips a leading `/` and `@default/` at the four entry points where `src` comes from user
@@ -327,7 +330,7 @@ Controller mode works with `X-Accel-Redirect` / `X-Sendfile` out of the box thro
   then atomic-renames to the final cache location. The lock is `flock()` on the target directory itself: no lock files
   to leave behind or to purge, and the variants of one source share one lock, so concurrent generation of different
   variants of the same image serializes (rare — a browser requests one format and one width per image). On a
-  filesystem where `fopen()` of a directory fails (Windows) the write proceeds unlocked. `meta.json` and `blur.txt` go
+  filesystem where `fopen()` of a directory fails (Windows) the write proceeds unlocked. `meta.json` and placeholders go
   through the lock-free `write()` instead (staged next to the target, then `rename()` — atomic all the same): the lock
   is held for the whole encode of a variant, and a page render must never wait for that.
 - **Shrink-on-load for JPEG:** `ImagickProcessor` pings the source first (~0.04 ms) and, when a JPEG is at least twice
@@ -510,8 +513,10 @@ gain fields.
 - **`Placeholder`** is the only way a placeholder reaches HTML: no public constructor, `fromDataUri()` accepts only a
   type from `Placeholder::MIME_TYPES` and a base64 body (`strspn`, not a regex — `pcre.backtrack_limit` without JIT
   would turn a long body into `false`, i.e. "invalid" on every render). A body of `[A-Za-z0-9+/=]` cannot leave the
-  `url(…)` of the inline style, so a decorator cannot inject CSS either. `BlurPlaceholderGenerator::readCache()` runs
-  the same check, so a `blur.txt` that would fail at render time is a cache miss.
+  `url(…)` of the inline style, so a decorator cannot inject CSS either. `fromBinary()` (for generators) encodes
+  itself; `PlaceholderCache` reads the cache through `fromDataUri()`, so a corrupt or planted file is a miss.
+  `ImageAttributes::getPlaceholderStyle()`/`getPlaceholderCss()` is the one list of background properties, for the
+  template and the JSON (`placeholderStyle`, set by client code with `el.style.setProperty()`).
 - **`data-blur-placeholder`** follows the placeholder: `ImageAttributes::getImgAttributes()` adds it when there is one,
   so the template and the JSON (`attributes`) cannot disagree. `decoding="async"` is a default attribute of the value
   object as well (`ImageAttributesResolver::DEFAULT_ATTRIBUTES`); the template passes `image.imgAttributes` to
@@ -530,12 +535,12 @@ gain fields.
   ux-twig-component evaluates every exposed method eagerly, so this must be decided in the resolver. `blur="false"`
   on the component still cannot switch off `blur.enabled` (the prop is a plain bool, kept as in 0.5); the resolver's
   `$blur = false` can.
-- `image_placeholder(src)` reads `BlurPlaceholderGenerator` directly (whatever `blur.enabled` says) and does not pass
-  through the decorator; a global placeholder change belongs in the generator.
-- Measured on the full ux-twig-component render (PHP 8.5, opcache, no xdebug, median of 7, 200 images per page):
-  raster 29.8 → 31.1 μs, `autoDimensions` 30.3 → 31.1 μs, SVG 13.0 → 13.2 μs against 0.5.0. The remaining ~1 μs is
-  the 0.5 template variables (`sources`, `fallbackSrc`, `svgSrc`, `resolvedHeight`, `showBlur`, `blurDataUri`), kept
-  exposed for applications that override the template; they are read from `image`.
+- `image_placeholder(src)` reads `PlaceholderCache` directly (whatever `blur.enabled` says) and does not pass through
+  the resolver's decorator; a global placeholder change belongs in the generator, which applies everywhere.
+- `image` is the only template variable besides the props (`this` for `isSvg()`); the 0.5 variables (`sources`,
+  `fallbackSrc`, `resolvedHeight`, `showBlur`, `blurDataUri`, …) were dropped with the placeholder rework — an
+  override of the bundle template is not a promised API, and each exposed method costs per image (ux evaluates them
+  eagerly).
 
 ### Twig component
 
@@ -576,10 +581,11 @@ SVG (no sources, no `sizes`, no placeholder) instead of signing URLs the SVG bra
   which is decoded fully: ~6 ms at 1.2 MP, ~67 ms at 12 MP, ~133 ms at 24 MP)
 - `fit="scale-down"` on a raster source (with or without `autoDimensions`): reads image metadata via
   `ImageMetadataReader::resolveScaleDownDimensions()` (same costs as above, including the WebP-with-EXIF full decode)
-- `blur` enabled: reads blur data URI via `BlurPlaceholderGenerator` (cache hit: ~5-10 μs file read, cache miss: ~50-100
-  ms Imagick)
+- `blur` enabled: reads the placeholder via `PlaceholderCache` (cache hit: ~5-10 μs file read; cache miss: a ping plus
+  the default generator's full decode of a non-JPEG source and the transparency check — tens of ms for a photo)
 - With warm cache, 50 images on a page ≈ 250-500 μs total I/O overhead
-- Missing or oversized source: on a `meta.json`/`blur.txt` cache miss both services call `ImageSourceInterface::exists()` first
+- Missing or oversized source: on a `meta.json`/`placeholder-{key}.txt` cache miss `ImageMetadataReader` and
+  `PlaceholderCache` call `ImageSourceInterface::exists()` first
   (one call per uncached image — mind the cost with a remote source); when it returns false the page renders without
   `height` and blur, and the image URL returns 404 from the controller
 - Broken source (`pingImage()` throws `ImagickException`: text with an image extension, a JPEG cut before its SOS
@@ -592,19 +598,52 @@ SVG (no sources, no `sizes`, no placeholder) instead of signing URLs the SVG bra
 
 ### Blur placeholder
 
-`BlurPlaceholderGenerator` creates a 10px-wide JPEG thumbnail, base64-encodes it as a data URI (~300-600 bytes). The
-source is autorotated (`ExifOrientation::autoRotate()`) before the thumbnail, so the placeholder has the displayed
-orientation, and the 10 px result is converted to sRGB through its ICC profile (`ColorProfile::normalizeToSrgb()`),
-so it has the colours of the variant. Cached as `blur.txt` in the source image's cache directory
-(`{cache_path}/{src}/blur.txt`), written atomically through `CacheStorageInterface::write()` (temp file + rename,
-directory and permissions handled by the storage, no directory lock) and read via `getAbsolutePath()` without the
-storage's TTL; an empty or corrupt `blur.txt` counts as a miss
-and is rewritten. In-memory cache per request. Implements `ResetInterface` for FrankenPHP. A missing source (`exists()`
-false) yields `''` (no placeholder) kept only in the in-memory cache — no `blur.txt` is written, so a source uploaded
-later is picked up on the next request.
+The blur is in the bitmap, not in CSS: no `filter`, no inline `onload` (a CSP without `'unsafe-inline'` in
+`script-src-attr` blocked it and left the image blurred for good; without JS it never ran). The browser stretches the
+bitmap as a background (`cover`, `center`, `content-box`); the background is never removed, an opaque image covers it.
+An SVG `feGaussianBlur` (Next.js) was rejected: it is rasterized at element size (~8 MB for a 1920×1080 hero) and
+recomputed on every repaint, for good, since nothing removes it.
 
-Rendered via CSS `background-image` + `filter: blur(20px)`, removed on `<img onload>`; the data URI reaches the
-template only as a `Placeholder` (see Image attributes).
+**`BlurPlaceholderGenerator`** (final, default `PlaceholderGeneratorInterface`), steps in this order:
+1. ping (a broken header throws `UnreadableSourceException`), `readImage(path[0])` with a `jpeg:size` hint of 8×
+   `blur.size` (a broken body: warning, `null`);
+2. `ColorProfile::tagFromExif()`, `ExifOrientation::autoRotate()`;
+3. transparency, unless `blur.transparent`: `identifyFormat('%[opaque]')` compared case-insensitively (IM 6 "true",
+   IM 7 "True"; `false` counts as transparent) on the fully decoded source — a 10 px sample averages small transparent
+   corners away; `getImageAlphaChannel()` is true for an opaque RGBA PNG and `getImageChannelRange(CHANNEL_ALPHA)`
+   reports "transparent" for images without alpha. `IsImageOpaque()` returns at once without an alpha channel and
+   stops at the first transparent pixel otherwise. Transparent → `null`;
+4. `thumbnailImage(size, size, true)` — the **longer side**: a width-only sample made a 1:5 infographic a 40×200
+   bitmap, several kB of HTML;
+5. `ColorProfile::normalizeToSrgb()` on the sample (cheaper than on the bitmap); with `blur.transparent` an alpha
+   channel is flattened onto white (JPEG has none);
+6. `resizeImage(w·4, h·4, FILTER_GAUSSIAN, 1)` — exact dimensions; ImageMagick's default filter leaves a grid;
+7. `VIRTUALPIXELMETHOD_EDGE`, `blurImage(0, 0.3 × blur.size)` (sigma 3 for the 40 px bitmap of the default) —
+   without `edge` the borders darken;
+8. strip, JPEG, `blur.quality` (default 90), 4:4:4 (`setSamplingFactors`; ImageMagick subsamples below q90).
+
+Chosen by the maintainer on a test page (2026-12-03): 10 px → Gaussian 4× → sigma 3 → JPEG q90 4:4:4, ~330 B of HTML
+after gzip per landscape photo (Next.js ~270 B). Rejected: lossy WebP (blocks, 4:2:0 chroma even at q95), WebP
+lossless (~835 B, base64 of lossless data hardly compresses), the old 10 px q30 4:2:0 (colour shift: a blue-grey wall
+came out beige). Only `blur.size` 10 was checked visually; the sigma for other sizes is derived proportionally.
+`ENCODING_VERSION` (`v1`) is part of the cache key: raise it with every change of the output.
+
+**`PlaceholderCache`** (final, `@internal`, `ResetInterface`) — what the bundle does around any generator, so a custom
+one cannot get it wrong: `exists()` (missing: `null` in memory, nothing written), `max_source_bytes` and
+`max_source_pixels` from a ping before `generate()` (above: in memory; the ping failing: `UnreadableSourceException`),
+the cache file `{src}/placeholder-{key}.txt` written through `CacheStorageInterface::write()` (atomic, no directory
+lock) and read without TTL, `none` for "no placeholder" (a transparent or broken-body source is not decoded on every
+render), content that is neither `none` nor a valid data URI deleted and regenerated. Two failures by cost:
+`UnreadableSourceException` (cheap to retry, a fixed file gets its placeholder without a purge) and
+`SourceTooLargeException` stay in memory, a warning per render for the former; `null` is cached. Other exceptions of a
+generator are bugs and reach the page. The key (`getCacheKey()`, 1-64 of `[A-Za-z0-9._-]`, else `LogicException`)
+holds the version and the settings (`v1-10-90`, `-t` with `blur.transparent`), so changing them needs no purge — the
+old `blur.txt` kept stale placeholders until a purge. A source written non-atomically can be cached half-empty
+(JPEG/WebP read fine when cut) — the application writes sources atomically (README).
+
+`blur.transparent` is a config key, not a decorator matter, because switching it on needs the application's script
+(remove the background after load, found by `data-blur-placeholder`); the README shows the script and a `<noscript>`
+fallback.
 
 ### Image metadata
 
@@ -735,7 +774,8 @@ nothing is sniffed from the content.
 
 ### Logging
 
-`ImagickProcessor`, `BlurPlaceholderGenerator` and `ImageMetadataReader` take an optional `?LoggerInterface` (autowired)
+`ImagickProcessor`, `BlurPlaceholderGenerator`, `PlaceholderCache` and `ImageMetadataReader` take an optional
+`?LoggerInterface` (autowired)
 and are tagged `monolog.logger` with channel `id_sign_image`, so an application can route, silence or alert on the
 bundle's warnings separately. MonologBundle's `LoggerChannelPass` swaps the autowired logger through a binding and
 creates the channel itself; without MonologBundle the tag is ignored and the default `logger` (if any) is used.
@@ -745,7 +785,7 @@ logged — the controller answers 413 for it).
 ### FrankenPHP / worker mode
 
 - `ImagickProcessor`: `clear()` in `finally` block (no `destroy()` — deprecated)
-- `BlurPlaceholderGenerator`, `ImageMetadataReader`: implement `ResetInterface`, clear in-memory cache between requests
+- `PlaceholderCache`, `ImageMetadataReader`: implement `ResetInterface`, clear in-memory cache between requests
 - No mutable static state anywhere
 - File handles closed explicitly
 
@@ -796,12 +836,13 @@ the sole author.
   `pcntl_fork`, skipped when fork fails or without pcntl; a purge survives a file it cannot delete and does not count
   it),
   `SrcsetGenerator`,
-  `Placeholder` (type list, base64 body), `ImageAttributes` (JSON shape, `data-blur-placeholder` follows the
+  `Placeholder` (type list, base64 body, `fromBinary()`, a 1 MiB body refused in linear time), `ImageAttributes` (JSON shape, `data-blur-placeholder` follows the
   placeholder, withers), `ImageAttributesResolver` (no generator call without blur, SVG, sizes, argument checks),
-  `ImageAttributesExtension` (container-wired: decorator changes component and JSON alike, `image_attributes()`
-  message, `image_placeholder()`),
-  `ImageComponentSnapshotTest` (the HTML of 15 component cases pinned in `tests/Twig/Component/snapshots/`, rendered
-  like ux-twig-component does through `RendersImageComponent`; `UPDATE_SNAPSHOTS=1` rewrites them — review the diff),
+  `ImageAttributesExtension` (container-wired: decorator changes component and JSON alike, a custom generator over
+  the alias changes component, `image_attributes()` and `image_placeholder()`, `image_attributes()` message),
+  `ImageComponentSnapshotTest` (the HTML of the component cases pinned in `tests/Twig/Component/snapshots/`, rendered
+  like ux-twig-component does through `RendersImageComponent`, no attribute printed twice; `UPDATE_SNAPSHOTS=1`
+  rewrites them — review the diff),
   `ImageComponent` (per-format quality, map prop, broken source with `autoDimensions`/`scale-down` renders without
   height),
   `ImageUrlExtension`, `ImageUrlGenerator` (format gate, height/fit and `max_width` rules for width and height, SVG
@@ -809,8 +850,13 @@ the sole author.
   `ImagickProcessor`
   (AVIF/WebP quality + AVIF lossless regression — skips when no AVIF encoder; + srcset breakpoint width; a watermark
   narrower than 1 px),
-  `ImageMetadataReader` (scale-down fit, EXIF orientation, broken source → `0×0`, warning, nothing cached), `BlurPlaceholderGenerator` (EXIF orientation) —
-  `ExifOrientation` is covered through these two
+  `ImageMetadataReader` (scale-down fit, EXIF orientation, broken source → `0×0`, warning, nothing cached),
+  `BlurPlaceholderGenerator` (bitmap dimensions by the longer side and EXIF orientation, 1200×1, sRGB from P3/Adobe
+  RGB, 4:4:4, edge colour, transparency per fixture, `blur.transparent`, cache key, broken header/body) —
+  `ExifOrientation` is covered through these two; `PlaceholderCache` (key in the file name, read back, `none`, memo,
+  custom generator gets transparent sources, missing source and both limits never reach the generator, broken header
+  in memory until fixed, broken body cached, foreign exception passes, invalid cache content regenerated, settings
+  switch → new files, key validation)
 - Functional test: `ImageController` — cache hit/miss, invalid path (400), invalid signature (403), missing source (
   404), source above `max_source_pixels`/`max_source_bytes` (413, nothing cached), cached variant of a deleted source
   still served (cache before source, raster and SVG), avif/webp format
@@ -830,7 +876,10 @@ the sole author.
   `pingImage()` stops on the last frame; the all-frames `max_source_pixels` and first-frame tests),
   `tests/Fixtures/not-an-image.png` (text — `pingImage()` fails with "improper image header"),
   `tests/Fixtures/truncated.jpg` (`test.jpg` cut before its SOS marker — "missing SOS marker", IM6 and IM7),
-  `tests/Fixtures/logo.svg`, `tests/Fixtures/watermark.png`
+  `tests/Fixtures/truncated.png` (64×64 PNG cut in half — header intact, `readImage()` fails),
+  `tests/Fixtures/transparent-pixel.png` (40×30 opaque blue, one transparent corner pixel), `tests/Fixtures/opaque-rgba.png`
+  (40×30 RGBA, fully opaque), `tests/Fixtures/transparent.gif` (palette with a transparent colour), `tests/Fixtures/tall.jpg`
+  (20×100), `tests/Fixtures/logo.svg`, `tests/Fixtures/watermark.png`
 
 ## Configuration reference
 
@@ -850,8 +899,9 @@ id_sign_image:
         path: ~                         # absolute; default: %kernel.project_dir%/public + route_prefix
     blur:
         enabled: false
-        size: 10                        # 1-64
-        quality: 30                     # 1-100
+        size: 10                        # 1-64, longer side of the sample
+        quality: 90                     # 1-100
+        transparent: false              # true needs the application's script (README)
     default_watermark: ~                # Profile name from watermarks, or null
     watermarks:                         # names [A-Za-z0-9_-]+, kept verbatim
         copyright:

@@ -15,6 +15,13 @@ a missing source: no `height`, nothing written to `meta.json` (a replaced file i
 `deleteBySource()`), and a warning in the log on every render that shows it. The image URL still fails in the
 controller (500).
 
+The blur placeholder had the same failure: a broken source with `blur` answered 500 on every page showing it. Now it
+renders without a placeholder and logs a warning. A broken header (cheap to retry) is kept in memory only, so a fixed
+file is picked up without a purge; a header that reads fine over a broken body (a PNG cut in half — expensive to
+decode again) is cached as "no placeholder" until `deleteBySource()`. Write uploads atomically (temp file in the
+target directory, then `rename()`) and call `deleteBySource()` after replacing a file: a page rendered while a
+JPEG or WebP is half written caches a half-empty variant, dimensions and placeholder.
+
 ### Logging
 
 The bundle's services log to their own Monolog channel, `id_sign_image` (tag `monolog.logger`; ignored without
@@ -22,35 +29,69 @@ MonologBundle). The warnings about ICC profiles that cannot be converted used to
 handler that lists channels explicitly (`channels: ['app']`) no longer receives them — add `id_sign_image` there, or
 route the channel on its own (README, Logging).
 
+### Blur placeholder
+
+The placeholder is blurred on the server and stays under the image: `<img>` no longer gets `filter: blur(20px)` nor an
+inline `onload` (which a CSP without `'unsafe-inline'` in `script-src-attr` blocked, leaving the image blurred for
+good). Check what this changes for you:
+
+- **Sources with transparent pixels lose their placeholder** by default — it would show through. `blur.transparent:
+  true` brings it back, but then your application has to remove the background after load with its own script
+  (README, `blur` → Transparent sources).
+- `blur.size` is now the **longer side** of the sample (it was the width): landscape photos are unchanged, portrait
+  ones get a slightly coarser placeholder (3:4 was 10×13, now 8×10), tall images no longer blow up the HTML.
+- The default `blur.quality` is **90** (was 30): q30 shifted colours and showed blocks. A value you set yourself stays;
+  below 90 the placeholder gets blotchy. Each placeholder grows to ~330 B of HTML after gzip (was ~140 B).
+- `object-fit: contain` in a box of another aspect ratio shows the blurred background beside the image.
+- The placeholder needs `style-src 'unsafe-inline'` and `img-src data:`; without them it is dropped and the image is
+  sharp.
+
 ### Templates and output
 
-- An `<img>` with a blur placeholder carries `data-blur-placeholder=""`, a hook for the application's scripts and CSS.
+- `<img>` with a placeholder: `style="background-image:url(&quot;data:…&quot;);background-size:cover;
+  background-position:center;background-repeat:no-repeat;background-clip:content-box;background-origin:content-box;…"`
+  (your `style` is appended) and `data-blur-placeholder=""`, a hook for scripts and CSS. No `onload`, no `filter`.
+- `sizes`, `style` and `data-blur-placeholder` are printed once: values you give on the component are merged (`style`)
+  or used by the bundle (`sizes`); a `data-blur-placeholder` you give is dropped — the bundle sets it.
 - With a blur placeholder, a `sizes` attribute is no longer repeated on `<img>` (0.5 did it only in that case, as a
-  side effect; an `<img>` without `srcset` ignores it). It stays on every `<source>`.
-- `sizes` given inside the `attributes` key (`{{ component('Image', {…, attributes: {sizes: '50vw'}}) }}`) reaches
-  the `<source>` elements as before.
-- The component template renders from one new variable, `image` (`ImageAttributes`, see below). The variables of 0.5
-  — `sources`, `fallbackSrc`, `svgSrc`, `resolvedHeight`, `showBlur`, `blurDataUri` — are still passed for
-  applications that override `@IdSignImage/components/Image.html.twig`; they are read from `image`. `blurDataUri` is
-  `null` instead of `''` for an image without a placeholder (both are false in `{% if %}`), and `showBlur` is true
-  only when there is a placeholder — in 0.5 it was true whenever blur was asked for, also for a missing source. An
-  overridden template that should follow a decorator of the resolver for `sizes` and attributes too has to switch to
-  `image`.
+  side effect; an `<img>` without `srcset` ignores it). It stays on every `<source>`. `sizes` given inside the
+  `attributes` key (`{{ component('Image', {…, attributes: {sizes: '50vw'}}) }}`) reaches the `<source>` elements as
+  before.
+- The component template renders from one variable, `image` (`ImageAttributes`, see below). The variables of 0.5 —
+  `sources`, `fallbackSrc`, `svgSrc`, `resolvedHeight`, `showBlur`, `blurDataUri` — are gone. Overriding the bundle
+  template (`templates/bundles/IdSignImageBundle/`) is not a promised API; an override has to be rewritten on `image`.
+
+### Configuration
+
+- New `blur.transparent` (default `false`), see above.
+- `blur.quality` defaults to 90, `blur.size` means the longer side.
+
+### Cache
+
+- Placeholders are cached as `placeholder-{key}.txt` (e.g. `placeholder-v1-10-90.txt`; the key holds the encoding
+  version and the settings) next to the variants; `none` in such a file means "no placeholder". After the deploy
+  every image with `blur` gets its placeholder generated once, on the first render that shows it (a source decode per
+  image). Changing `blur.size`, `blur.quality` or `blur.transparent` later regenerates them without a purge.
+- The old `blur.txt` files are no longer read; they stay until `image:purge` or `deleteBySource()` removes them.
 
 ### PHP API
 
 - New: `ImageAttributesResolverInterface` (service alias, decoratable) with `ImageAttributes` and `Placeholder`, and
   the Twig functions `image_attributes()` and `image_placeholder()` — README, "Image attributes outside the
   component". Public API: breaking changes only with a minor version and an entry here.
+- New: `PlaceholderGeneratorInterface` (service alias; `generate(string $src): ?Placeholder`, `getCacheKey()`) and
+  `UnreadableSourceException` — README, `blur` → Custom placeholders.
+- `BlurPlaceholderGenerator` is no longer the service to call for a placeholder: it is the `final` default
+  implementation of `PlaceholderGeneratorInterface`, with a new constructor (`ImageSourceInterface`, size, quality,
+  transparent, logger) and `generate()` returning `?Placeholder`; the cache around it is internal. Code that called
+  `generate()` for a data URI uses `ImageAttributesResolverInterface` (`->placeholder`) or `image_placeholder()`; code
+  that built, extended or decorated it for other placeholders implements or decorates `PlaceholderGeneratorInterface`.
+  An external URL as a placeholder is no longer possible.
 - `ImageComponent`'s constructor takes `(ImageAttributesResolverInterface, QualityResolver, int $maxWidth)`; the
   configuration it used to receive goes to `ImageAttributesResolver`, and `postMount()` takes `array $data = []` (the
   attributes left after the props). Only code that builds or extends the component is affected — a subclass that
   overrides `postMount(): void` no longer matches the signature; decorate `ImageAttributesResolverInterface` instead.
-
-### Cache
-
-A `blur.txt` whose content is not a valid placeholder data URI (a type outside the list, a body that is not base64) is
-generated again on the next render instead of being rendered — the earlier check only looked for `data:image/`.
+  Its getters `getShowBlur()` and `getBlurDataUri()` are gone (`getImage()->placeholder`).
 
 ## From v0.4.0 or earlier
 
