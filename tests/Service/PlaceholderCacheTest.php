@@ -259,6 +259,43 @@ class PlaceholderCacheTest extends TestCase
         self::assertStringContainsString('could not be cached', $logger->records[0][1]);
     }
 
+    public function testStagedFileIsRemovedWhenTheCacheCannotBeWritten(): void
+    {
+        $storage = $this->createStub(\IdSign\ImageBundle\Cache\CacheStorageInterface::class);
+        $storage->method('getAbsolutePath')->willReturn($this->cacheDir.'/nowhere/placeholder.txt');
+        $staged = [];
+        $storage->method('write')->willReturnCallback(static function (string $cachePath, string $sourcePath) use (&$staged): void {
+            $staged[] = $sourcePath;
+            throw new \RuntimeException('Failed to create directory');
+        });
+
+        (new PlaceholderCache($this->generator(Placeholder::fromDataUri(self::PNG)), new LocalFilesystemSource($this->sourceDir), new SourceSizeValidator(0), $storage))->get('test.jpg');
+
+        self::assertCount(1, $staged);
+        self::assertFileDoesNotExist($staged[0]);
+    }
+
+    /**
+     * A cache directory the web server cannot write (the usual deployment mistake): the placeholder could not be
+     * cached and would be decoded on every render, so it is not made at all.
+     */
+    public function testUnwritableCacheDirectorySkipsTheGenerator(): void
+    {
+        if (0 === posix_geteuid()) {
+            self::markTestSkipped('root writes into a read-only directory');
+        }
+
+        mkdir($this->cacheDir, 0o555, true);
+        $logger = self::logger();
+
+        try {
+            self::assertNull($this->cache($this->generator(Placeholder::fromDataUri(self::PNG), calls: 0), logger: $logger)->get('test.jpg'));
+            self::assertStringContainsString('not writable', $logger->records[0][1] ?? '');
+        } finally {
+            chmod($this->cacheDir, 0o755);
+        }
+    }
+
     /**
      * A file that cannot be read (here: permissions; in production a purge between is_file() and the read) is a miss,
      * not a PHP warning — Symfony turns that into an ErrorException in debug.

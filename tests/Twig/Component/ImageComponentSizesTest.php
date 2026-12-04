@@ -66,6 +66,8 @@ class ImageComponentSizesTest extends TestCase
         yield 'eager' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => 'eager'], '100vw'];
         yield 'bare loading attribute (true, eager in HTML)' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => true], '100vw'];
         yield 'direct loading beats the attributes key' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => 'eager', 'attributes' => ['loading' => 'lazy']], '100vw'];
+        yield 'attributes key as a ComponentAttributes object (a wrapper passing its own on)' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'attributes' => new \Symfony\UX\TwigComponent\ComponentAttributes(['loading' => 'lazy'], new \Twig\Runtime\EscaperRuntime())], self::AUTO];
+        yield 'given sizes in a ComponentAttributes object' => [['src' => 'test.jpg', 'width' => 640, 'attributes' => new \Symfony\UX\TwigComponent\ComponentAttributes(['sizes' => '50vw'], new \Twig\Runtime\EscaperRuntime())], '50vw'];
         yield 'loading as a Stringable' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => new \Twig\Markup('lazy', 'UTF-8')], self::AUTO];
         yield 'lazy with spaces is not lazy' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => ' lazy'], '100vw'];
 

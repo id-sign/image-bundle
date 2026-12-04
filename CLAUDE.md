@@ -528,7 +528,8 @@ gain fields.
   placeholder is drawn there, a decorator's placeholder on an SVG result reaches JSON only.
 - **`sizes` and `loading`** reach the component as attributes, not props: `postMount(array $data)` receives the
   attributes left after the props (ux-twig-component passes them; the `attributes` key is unpacked only after
-  postMount, so the component reads it too, a direct attribute winning) and hands them to the resolver. A non-string
+  postMount, so the component reads it too — an array, or a `ComponentAttributes` object a wrapper component passes
+  on as `attributes: attributes`; a direct attribute wins) and hands them to the resolver. A non-string
   `sizes` throws, as `ComponentAttributes::render()` did in 0.5. `sizes` goes to
   every `<source>` and to `<img>` (see Srcset generation for the default).
 - **Placeholder only on request:** `resolve()` calls the generator only when `blur` (or `blur.enabled`) asks for it —
@@ -593,9 +594,10 @@ SVG (no sources, no `sizes`, no placeholder) instead of signing URLs the SVG bra
 - Broken source (`pingImage()` throws `ImagickException`: text with an image extension, a JPEG cut before its SOS
   marker): `ImageMetadataReader` treats it like a missing source — `0×0` in memory only, no `meta.json`, so a replaced
   file is picked up without `deleteBySource()` — and logs a warning on every render that shows it (a broken upload
-  has to be visible). The failed ping stops at the header, so the repeated attempt is cheap — except a WebP with the
-  VP8X EXIF flag, which is read fully (see Image metadata): a broken body there is decoded up to the damage on every
-  render. Up to 0.5.0 the exception
+  has to be visible). The failed ping stops at the header, so the repeated attempt is cheap. A WebP with the VP8X EXIF
+  flag is read fully (see Image metadata): when that read fails after a good header (a damaged body, a resource
+  limit), `meta.json` gets `{"broken":true}` — 0×0 without a read for `PlaceholderCache::BROKEN_RETRY_SECONDS`, then
+  one more attempt (age past PHP's stat cache), like the placeholder's `broken` marker. Up to 0.5.0 the exception
   went through the component: 500 for every page with `autoDimensions`/`scale-down` on that source. The controller
   still answers 500 for its URL (it catches only `SourceTooLargeException`; a 4xx with a short-lived failure marker
   was deferred).
@@ -616,14 +618,16 @@ this order:
    `blur.size` (any `ImagickException` → `UnreadableSourceException`; the cache marks it `broken`, see below — the
    codes cannot tell a damaged file from a passing failure: a PNG cut in half is 425 `CorruptImageError` on IM 7.1
    and 450 `CoderError` on IM 6.9, and a short read on NFS can come with the same codes; a `policy.xml` limit is 445);
-2. `ColorProfile::tagFromExif()`, `ExifOrientation::autoRotate()`;
+2. `ColorProfile::tagFromExif()`; the EXIF orientation is captured here and applied to the sample after step 4
+   (`ExifOrientation::applyOrientation()`), not to the decoded source — ~136 ms for a 24 MP PNG/WebP/HEIC, as in
+   `ImagickProcessor`; the box is square and opacity does not depend on rotation, so the result is the same;
 3. transparency, unless `blur.transparent`: `identifyFormat('%[opaque]')` compared case-insensitively (IM 6 "true",
    IM 7 "True"; `false` counts as transparent) on the fully decoded source — a 10 px sample averages small transparent
    corners away; `getImageAlphaChannel()` is true for an opaque RGBA PNG and `getImageChannelRange(CHANNEL_ALPHA)`
    reports "transparent" for images without alpha. `IsImageOpaque()` returns at once without an alpha channel and
    stops at the first transparent pixel otherwise. Transparent → `null`;
 4. `thumbnailImage(size, size, true)` — the **longer side**: a width-only sample made a 1:5 infographic a 40×200
-   bitmap, several kB of HTML;
+   bitmap, several kB of HTML — then the rotation from step 2;
 5. `ColorProfile::normalizeToSrgb()` on the sample (cheaper than on the bitmap); with `blur.transparent` an alpha
    channel is flattened onto white (JPEG has none);
 6. `resizeImage(w·4, h·4, FILTER_GAUSSIAN, 1)` — exact dimensions; ImageMagick's default filter leaves a grid;
@@ -652,9 +656,12 @@ no decode for `BROKEN_RETRY_SECONDS` (600, by `filemtime()`), then one more atte
 the second 0.6 review (2026-12-04): a lasting `none` turned passing failures (an NFS short read reported as 425/450)
 into a permanent loss, memory only meant a full decode on every render; `broken` is distinct from `none` so damaged
 sources can be found in the cache (`grep -rlx broken --include='placeholder-*.txt'`). `null` is cached as `none`.
-Other exceptions of a generator are bugs and reach the page. A cache file that cannot be written
-(permissions, a full disk) is logged and the placeholder returned — the same in `ImageMetadataReader` for
-`meta.json`. **One generator per source:** a non-blocking `flock(LOCK_EX | LOCK_NB)` on the source file itself (no
+Other exceptions of a generator are bugs and reach the page. A cache directory the web server cannot write (the
+nearest existing directory on the path, `is_writable()`, on a miss only) skips the generator with a warning: the
+placeholder could not be cached and would be decoded on every render. A write that still fails (a full disk, a purge
+racing it) is logged, the staged temp file removed (`write()` leaves it behind when the directory cannot be created —
+one file per image and render would pile up in `/tmp`) and the placeholder returned; the same in `ImageMetadataReader`
+for `meta.json`, where a failed write only costs a ping next time. **One generator per source:** a non-blocking `flock(LOCK_EX | LOCK_NB)` on the source file itself (no
 lock files; the source exists, checked); a worker that finds it held renders this page without the placeholder
 (memory only) instead of decoding the same source in parallel — after a deploy that changes the key, every
 placeholder is missing at once (a listing of 50 PNGs × 8 parallel requests decoded each source 8 times). A filesystem

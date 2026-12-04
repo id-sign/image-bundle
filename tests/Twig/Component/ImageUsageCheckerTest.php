@@ -60,13 +60,13 @@ class ImageUsageCheckerTest extends TestCase
         yield 'lazy and auto priority' => [['src' => 'test.jpg', 'width' => 640, 'sizes' => '50vw', 'loading' => 'lazy', 'fetchpriority' => 'auto'], []];
 
         // a height the file does not get
-        yield 'height hint, other ratio' => [['src' => 'test.jpg', 'width' => 640, 'height' => 300, 'sizes' => '50vw'], ['renders height="300", but the image file is 640×480']];
+        yield 'height hint, other ratio' => [['src' => 'test.jpg', 'width' => 640, 'height' => 300, 'sizes' => '50vw'], ['renders width="640" height="300", but the source ratio gives height 480']];
         yield 'height hint, source ratio' => [['src' => 'test.jpg', 'width' => 640, 'height' => 480, 'sizes' => '50vw'], []];
         yield 'height hint, 1 px off (rounding)' => [['src' => 'test.jpg', 'width' => 640, 'height' => 481, 'sizes' => '50vw'], []];
-        yield 'contain with a given height, other ratio' => [['src' => 'test.jpg', 'width' => 640, 'height' => 300, 'fit' => 'contain', 'sizes' => '50vw'], ['renders height="300"']];
+        yield 'contain with a given height, other ratio' => [['src' => 'test.jpg', 'width' => 640, 'height' => 300, 'fit' => 'contain', 'sizes' => '50vw'], ['height="300", but the source ratio gives height 480']];
         yield 'cover crops to the box' => [['src' => 'test.jpg', 'width' => 640, 'height' => 300, 'fit' => 'cover', 'sizes' => '50vw'], []];
         yield 'scale-down replaced by the source size' => [['src' => 'test.jpg', 'width' => 800, 'height' => 300, 'fit' => 'scale-down', 'sizes' => '50vw'], []];
-        yield 'scale-down, larger source, other ratio' => [['src' => 'detailed.jpg', 'width' => 300, 'height' => 200, 'fit' => 'scale-down', 'sizes' => '50vw'], ['renders height="200", but the image file is 300×300']];
+        yield 'scale-down, larger source, other ratio' => [['src' => 'detailed.jpg', 'width' => 300, 'height' => 200, 'fit' => 'scale-down', 'sizes' => '50vw'], ['renders width="300" height="200", but the source ratio gives height 300']];
         yield 'height hint, missing source' => [['src' => 'missing.jpg', 'width' => 640, 'height' => 300, 'sizes' => '50vw'], []];
 
         // no sizes

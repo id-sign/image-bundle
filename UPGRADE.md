@@ -102,6 +102,8 @@ reads source dimensions (and writes `meta.json`) for images that set a height.
   decode per image — tens of ms for a photo, more for large PNGs). Only one worker generates a given source; pages
   rendered meanwhile by other workers show that image without a placeholder. Deploy outside peak hours if many pages
   use `blur`. Changing `blur.size`, `blur.quality` or `blur.transparent` later regenerates them without a purge.
+- `meta.json` may hold `{"broken":true}` for a WebP with EXIF whose full read failed after a good header; it is read
+  again after 10 minutes.
 - The old `blur.txt` files are no longer read; they stay until `image:purge` or `deleteBySource()` removes them.
 
 ### PHP API

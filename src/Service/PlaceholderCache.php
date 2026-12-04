@@ -68,6 +68,15 @@ final class PlaceholderCache implements ResetInterface
             return $this->memo[$src] = null;
         }
 
+        // A placeholder that cannot be cached would be decoded again on every render of every page that shows it.
+        // Catches a cache directory with wrong permissions (the usual deployment mistake); a full disk still fails
+        // only at the write.
+        if (!$this->isCacheWritable($cachePath)) {
+            $this->logger?->warning('The cache directory for "{src}" is not writable, it is rendered without a placeholder.', ['src' => $src]);
+
+            return $this->memo[$src] = null;
+        }
+
         // One worker per source generates; the others render this page without the placeholder instead of decoding
         // the same source in parallel (all placeholders are missing at once after a deploy that changes the key).
         $lock = $this->tryLock($src);
@@ -143,9 +152,17 @@ final class PlaceholderCache implements ResetInterface
     {
         // Atomic through the storage (staged next to the target, then rename()). Without the directory lock, which the
         // controller holds for the whole encode of a variant — a page render must not wait for that.
+        $staged = null;
         try {
-            $this->cacheStorage->write($cachePath, self::stage($content));
+            $staged = self::stage($content);
+            $this->cacheStorage->write($cachePath, $staged);
         } catch (\RuntimeException $e) {
+            // write() leaves the staged file behind when it fails before moving it (the directory cannot be created):
+            // one temp file per image and render would pile up.
+            if (null !== $staged) {
+                @unlink($staged);
+            }
+
             // Permissions, a full disk, a purge racing the write: the placeholder is known, the page keeps it.
             $this->logger?->warning('The placeholder of "{src}" could not be cached: {message}', [
                 'src' => $src,
@@ -153,6 +170,25 @@ final class PlaceholderCache implements ResetInterface
                 'exception' => $e,
             ]);
         }
+    }
+
+    /**
+     * Whether the cache file could be created: the nearest existing directory on its path is writable. A few stat()
+     * calls, on a cache miss only.
+     */
+    private function isCacheWritable(string $cachePath): bool
+    {
+        try {
+            $dir = \dirname($this->cacheStorage->getAbsolutePath($cachePath));
+        } catch (\InvalidArgumentException) {
+            return true; // the write reports it
+        }
+
+        while (!is_dir($dir) && \dirname($dir) !== $dir) {
+            $dir = \dirname($dir);
+        }
+
+        return is_writable($dir);
     }
 
     /**
@@ -283,6 +319,10 @@ final class PlaceholderCache implements ResetInterface
     {
         $tmp = tempnam(sys_get_temp_dir(), 'id_sign_image_');
         if (false === $tmp || false === file_put_contents($tmp, $content)) {
+            if (false !== $tmp) {
+                @unlink($tmp);
+            }
+
             throw new \RuntimeException('Failed to stage the placeholder for the cache.');
         }
 

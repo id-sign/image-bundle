@@ -6,6 +6,7 @@ namespace IdSign\ImageBundle\Tests\Service;
 
 use IdSign\ImageBundle\Cache\LocalFilesystemCacheStorage;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
+use IdSign\ImageBundle\Service\PlaceholderCache;
 use IdSign\ImageBundle\Service\SourceSizeValidator;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -226,6 +227,57 @@ class ImageMetadataReaderTest extends TestCase
         $reader = new ImageMetadataReader(new LocalFilesystemSource(__DIR__.'/../Fixtures'), new SourceSizeValidator(0), $storage);
 
         self::assertSame(['width' => 100, 'height' => 75], $reader->getDimensions('test.jpg'));
+    }
+
+    /**
+     * A WebP with EXIF is read fully (its ping skips EXIF): when that read fails after the header (here a resource
+     * limit, also a damaged body), meta.json is marked broken for a while — not decoded on every render — and read
+     * again after the retry window.
+     */
+    public function testFullReadFailureIsMarkedBrokenAndRetriedLater(): void
+    {
+        $limits = [];
+        foreach ([\Imagick::RESOURCETYPE_AREA, \Imagick::RESOURCETYPE_MEMORY, \Imagick::RESOURCETYPE_DISK] as $type) {
+            $limits[$type] = \Imagick::getResourceLimit($type);
+            \Imagick::setResourceLimit($type, 100);
+        }
+
+        try {
+            self::assertSame(['width' => 0, 'height' => 0], $this->reader->getDimensions('rotated.webp'));
+        } finally {
+            foreach ($limits as $type => $limit) {
+                \Imagick::setResourceLimit($type, (int) $limit);
+            }
+        }
+
+        $file = $this->cacheDir.'/rotated.webp/meta.json';
+        self::assertSame('{"broken":true}', file_get_contents($file));
+
+        $reader = fn (): ImageMetadataReader => new ImageMetadataReader(new LocalFilesystemSource(__DIR__.'/../Fixtures'), new SourceSizeValidator(0), new LocalFilesystemCacheStorage($this->cacheDir, 3600, 0o660, 0o770));
+        self::assertSame(['width' => 0, 'height' => 0], $reader()->getDimensions('rotated.webp'), 'within the retry window');
+
+        touch($file, time() - PlaceholderCache::BROKEN_RETRY_SECONDS - 1);
+        self::assertGreaterThan(0, $reader()->getDimensions('rotated.webp')['width']);
+        self::assertStringNotContainsString('broken', (string) file_get_contents($file));
+    }
+
+    /**
+     * write() leaves the staged temp file behind when it fails before moving it; the reader removes it.
+     */
+    public function testStagedFileIsRemovedWhenTheCacheCannotBeWritten(): void
+    {
+        $storage = $this->createStub(\IdSign\ImageBundle\Cache\CacheStorageInterface::class);
+        $storage->method('getAbsolutePath')->willReturn($this->cacheDir.'/nowhere/meta.json');
+        $staged = [];
+        $storage->method('write')->willReturnCallback(static function (string $cachePath, string $sourcePath) use (&$staged): void {
+            $staged[] = $sourcePath;
+            throw new \RuntimeException('Failed to create directory');
+        });
+
+        (new ImageMetadataReader(new LocalFilesystemSource(__DIR__.'/../Fixtures'), new SourceSizeValidator(0), $storage))->getDimensions('test.jpg');
+
+        self::assertCount(1, $staged);
+        self::assertFileDoesNotExist($staged[0]);
     }
 
     public function testUnreadableMetaJsonIsAMiss(): void
