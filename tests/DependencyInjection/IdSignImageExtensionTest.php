@@ -9,6 +9,7 @@ use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
 use IdSign\ImageBundle\Service\ImagickProcessor;
 use IdSign\ImageBundle\Service\PlaceholderCache;
+use IdSign\ImageBundle\Service\PlaceholderGeneratorInterface;
 use IdSign\ImageBundle\Service\QualityResolver;
 use IdSign\ImageBundle\Source\ImageSourceInterface;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
@@ -567,6 +568,24 @@ class IdSignImageExtensionTest extends TestCase
     }
 
     /**
+     * 0.5 code that autowired BlurPlaceholderGenerator and called generate() for a data URI must fail at build time, not
+     * run without the cache and the source limits: the default generator is reachable through the interface only.
+     */
+    public function testDefaultPlaceholderGeneratorIsReachableThroughTheInterfaceOnly(): void
+    {
+        $container = $this->load([]);
+
+        self::assertFalse($container->has(BlurPlaceholderGenerator::class));
+        self::assertSame('id_sign_image.placeholder_generator.default', (string) $container->getAlias(PlaceholderGeneratorInterface::class));
+        self::assertSame(BlurPlaceholderGenerator::class, $container->getDefinition('id_sign_image.placeholder_generator.default')->getClass());
+
+        $container->register('app.legacy', LegacyPlaceholderUser::class)->setAutowired(true)->setPublic(true);
+        $this->expectException(\Symfony\Component\DependencyInjection\Exception\RuntimeException::class);
+        $this->expectExceptionMessage('references class "IdSign\\ImageBundle\\Service\\BlurPlaceholderGenerator" but no such service exists');
+        $container->compile();
+    }
+
+    /**
      * Usage warnings of the component in development only; a container without kernel.debug counts as production.
      */
     public function testUsageWarningsFollowKernelDebug(): void
@@ -590,7 +609,7 @@ class IdSignImageExtensionTest extends TestCase
     {
         $container = $this->load([]);
 
-        foreach ([ImagickProcessor::class, BlurPlaceholderGenerator::class, PlaceholderCache::class, ImageMetadataReader::class, ImageUsageChecker::class] as $id) {
+        foreach ([ImagickProcessor::class, 'id_sign_image.placeholder_generator.default', PlaceholderCache::class, ImageMetadataReader::class, ImageUsageChecker::class] as $id) {
             self::assertSame([['channel' => 'id_sign_image']], $container->getDefinition($id)->getTag('monolog.logger'), $id);
         }
     }
@@ -625,5 +644,15 @@ class IdSignImageExtensionTest extends TestCase
         self::assertInstanceOf(ImageSourceInterface::class, $source);
         self::assertTrue($source->exists('logo.jpg'));
         self::assertFalse($source->exists('uploads/photo.jpg'));
+    }
+}
+
+/**
+ * A 0.5 caller of the blur generator.
+ */
+final class LegacyPlaceholderUser
+{
+    public function __construct(public readonly BlurPlaceholderGenerator $generator)
+    {
     }
 }

@@ -564,7 +564,9 @@ removed for the same reason (it hid the client-side breakage).
 - Omitted (null) — use `default_watermark` from config
 
 **All other attributes** pass through to `<img>` via `{{ attributes }}` — `alt`, `class`, `id`, `loading`,
-`data-*`, `aria-*`, etc. `sizes`, `style` and `data-blur-placeholder` are printed from `image` (once each).
+`data-*`, `aria-*`, etc. `sizes` and `style` are printed from `image` (once each; a given `style` is appended). A
+`data-blur-placeholder` given on the component wins over the bundle's through `defaults()` — the bundle does not stop
+a developer from setting an attribute, it sets its own correctly.
 
 **Default:** `decoding="async"` (overridable). No default `loading` attribute. `<img>` with a placeholder gets
 `data-blur-placeholder=""`.
@@ -591,7 +593,9 @@ SVG (no sources, no `sizes`, no placeholder) instead of signing URLs the SVG bra
 - Broken source (`pingImage()` throws `ImagickException`: text with an image extension, a JPEG cut before its SOS
   marker): `ImageMetadataReader` treats it like a missing source — `0×0` in memory only, no `meta.json`, so a replaced
   file is picked up without `deleteBySource()` — and logs a warning on every render that shows it (a broken upload
-  has to be visible). The failed ping stops at the header, so the repeated attempt is cheap. Up to 0.5.0 the exception
+  has to be visible). The failed ping stops at the header, so the repeated attempt is cheap — except a WebP with the
+  VP8X EXIF flag, which is read fully (see Image metadata): a broken body there is decoded up to the damage on every
+  render. Up to 0.5.0 the exception
   went through the component: 500 for every page with `autoDimensions`/`scale-down` on that source. The controller
   still answers 500 for its URL (it catches only `SourceTooLargeException`; a 4xx with a short-lived failure marker
   was deferred).
@@ -604,7 +608,10 @@ bitmap as a background (`cover`, `center`, `content-box`); the background is nev
 An SVG `feGaussianBlur` (Next.js) was rejected: it is rasterized at element size (~8 MB for a 1920×1080 hero) and
 recomputed on every repaint, for good, since nothing removes it.
 
-**`BlurPlaceholderGenerator`** (final, default `PlaceholderGeneratorInterface`), steps in this order:
+**`BlurPlaceholderGenerator`** (final, default `PlaceholderGeneratorInterface`; service id
+`id_sign_image.placeholder_generator.default`, deliberately not its class name — 0.5 code that autowired it and called
+`generate()` would otherwise run without the cache and the source limits; now it fails at container build), steps in
+this order:
 1. ping (a broken header throws `UnreadableSourceException`), `readImage(path[0])` with a `jpeg:size` hint of 8×
    `blur.size` (a broken body — `ImagickException` code 425 `CorruptImageError` or 450 `CoderError`; a PNG cut in half
    is 425 on IM 7.1, 450 on IM 6.9: warning, `null`; any
@@ -647,7 +654,9 @@ is cached. Other exceptions of a generator are bugs and reach the page. A cache 
 lock files; the source exists, checked); a worker that finds it held renders this page without the placeholder
 (memory only) instead of decoding the same source in parallel — after a deploy that changes the key, every
 placeholder is missing at once (a listing of 50 PNGs × 8 parallel requests decoded each source 8 times). A filesystem
-that gives no lock (`fopen()`/`flock()` failing without "would block") generates unlocked. After the lock the cache is
+that gives no lock (`fopen()`/`flock()` failing without "would block") generates unlocked, and so do Windows
+(`flock()` is the mandatory `LockFileEx` there: ImageMagick could not read the locked source) and a source path that
+is not local (`stream_is_local()` — an `s3://` wrapper would cost a request just to fail to lock). After the lock the cache is
 read again (another worker may just have written it). The key (`getCacheKey()`, 1-64 of `[A-Za-z0-9._-]`, else `LogicException`)
 holds the version and the settings (`v1-10-90`, `-t` with `blur.transparent`), so changing them needs no purge — the
 old `blur.txt` kept stale placeholders until a purge. A source written non-atomically can be cached half-empty
@@ -674,7 +683,7 @@ Used by `auto_dimensions` and `fit="scale-down"` — with `auto_dimensions`, whe
 calculated from the source aspect ratio; with `scale-down`, `resolveScaleDownDimensions()` decides whether the source
 fits the box.
 The `calculateHeight(string $src, int $width): ?int` method encapsulates the proportional height calculation — used by
-both `ImageComponent` and `ImageUrlExtension` to avoid duplication.
+`ImageAttributesResolver`, `ImageUrlExtension` and `ImageUsageChecker` to avoid duplication.
 
 ### Format negotiation
 

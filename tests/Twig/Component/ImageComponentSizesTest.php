@@ -66,6 +66,7 @@ class ImageComponentSizesTest extends TestCase
         yield 'eager' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => 'eager'], '100vw'];
         yield 'bare loading attribute (true, eager in HTML)' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => true], '100vw'];
         yield 'direct loading beats the attributes key' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => 'eager', 'attributes' => ['loading' => 'lazy']], '100vw'];
+        yield 'loading as a Stringable' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => new \Twig\Markup('lazy', 'UTF-8')], self::AUTO];
         yield 'lazy with spaces is not lazy' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => ' lazy'], '100vw'];
 
         // the aspect ratio is not known

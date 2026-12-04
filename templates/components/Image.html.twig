@@ -1,13 +1,14 @@
 {# Renders only from "image" (ImageAttributesResolverInterface), so a decorator of the resolver changes this output
-   and image_attributes() alike. sizes, style and data-blur-placeholder come from "image" only: the attributes given
-   on the component are taken out (style is merged), so no attribute is printed twice. #}
+   and image_attributes() alike. sizes and style come from "image": the attributes given on the component are taken
+   out (style is appended), so no attribute is printed twice. Anything else given on the component — a
+   data-blur-placeholder too — wins over the bundle's value through defaults(). #}
 {% if this.svg %}
     <img
             src="{{ image.src }}"
             width="{{ image.width }}"
             {% if image.height %}height="{{ image.height }}"{% endif %}
-            {# no srcset, no placeholder: neither sizes nor data-blur-placeholder #}
-            {{ attributes.without('sizes', 'data-blur-placeholder').defaults(image.attributes) }}
+            {# no srcset, no placeholder: no sizes, and no data-blur-placeholder from the bundle #}
+            {{ attributes.without('sizes').defaults(image.attributes) }}
     />
 {% else %}
     <picture>
@@ -26,9 +27,9 @@
                 sizes="{{ image.sizes }}"
                 {% if image.placeholder %}
                     style="{{ image.placeholderCss }}{{ attributes.render('style') }}"
-                    {{ attributes.without('sizes', 'style', 'data-blur-placeholder').defaults(image.imgAttributes) }}
+                    {{ attributes.without('sizes', 'style').defaults(image.imgAttributes) }}
                 {% else %}
-                    {{ attributes.without('sizes', 'data-blur-placeholder').defaults(image.imgAttributes) }}
+                    {{ attributes.without('sizes').defaults(image.imgAttributes) }}
                 {% endif %}
         />
     </picture>

@@ -56,7 +56,10 @@ services:
 
     # The default placeholder. Re-point the PlaceholderGeneratorInterface alias (or decorate it) for other placeholders;
     # PlaceholderCache keeps the source checks, the cache file and the data URI for every generator.
-    IdSign\ImageBundle\Service\BlurPlaceholderGenerator:
+    # Not registered under its class name: 0.5 code that autowired BlurPlaceholderGenerator and called generate() for a
+    # data URI fails at container build instead of running without the cache and the source limits.
+    id_sign_image.placeholder_generator.default:
+        class: IdSign\ImageBundle\Service\BlurPlaceholderGenerator
         arguments:
             $blurSize: '%id_sign_image.blur.size%'
             $blurQuality: '%id_sign_image.blur.quality%'
@@ -64,7 +67,7 @@ services:
         tags: [{ name: monolog.logger, channel: id_sign_image }]
 
     IdSign\ImageBundle\Service\PlaceholderGeneratorInterface:
-        alias: IdSign\ImageBundle\Service\BlurPlaceholderGenerator
+        alias: id_sign_image.placeholder_generator.default
 
     # meta.json / placeholder-*.txt go through the CacheStorageInterface (atomic writes, permissions, directories).
     IdSign\ImageBundle\Service\PlaceholderCache:

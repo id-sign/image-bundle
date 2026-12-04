@@ -163,7 +163,8 @@ class ImageComponent
     }
 
     /**
-     * A bare attribute (true) or a non-string value counts as not given.
+     * A bare attribute (true) or another non-string value counts as not given; a Stringable is printed as a string by
+     * ux-twig-component, so it counts as that string.
      *
      * @param array<string, mixed> $data
      */
@@ -171,7 +172,7 @@ class ImageComponent
     {
         $value = self::attribute($data, $name);
 
-        return \is_string($value) ? $value : null;
+        return \is_string($value) || $value instanceof \Stringable ? (string) $value : null;
     }
 
     /**
