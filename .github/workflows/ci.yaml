@@ -30,24 +30,29 @@ jobs:
       - run: vendor/bin/phpstan analyse
 
   tests:
-    name: PHPUnit (PHP ${{ matrix.php }}, Symfony ${{ matrix.symfony }})
+    name: PHPUnit (PHP ${{ matrix.php }}, Symfony ${{ matrix.symfony }}${{ matrix.deps == 'lowest' && ', lowest' || '' }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        # 7.4 is the LTS, 8.2 the current 8.x minor (8.x minors are backward compatible; 8.0 and 8.1 are no
+        # longer maintained). Symfony 8 needs PHP 8.4. The lowest job covers the lower bounds of composer.json.
         include:
+          - php: '8.2'
+            symfony: '7.4.*'
+            deps: lowest
           - php: '8.2'
             symfony: '7.4.*'
           - php: '8.3'
             symfony: '7.4.*'
           - php: '8.4'
             symfony: '7.4.*'
-          - php: '8.4'
-            symfony: '8.0.*'
           - php: '8.5'
             symfony: '7.4.*'
+          - php: '8.4'
+            symfony: '8.2.*'
           - php: '8.5'
-            symfony: '8.0.*'
+            symfony: '8.2.*'
     steps:
       - uses: actions/checkout@v6
 
@@ -64,6 +69,14 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: imagick
+          tools: flex
+      # extra.symfony.require is enforced by symfony/flex only — without it every job installed the newest Symfony
+      # the PHP version allows (8.2 in the "7.4" jobs on PHP 8.4/8.5).
       - run: composer config extra.symfony.require "${{ matrix.symfony }}"
-      - run: composer install --no-progress
+      - if: matrix.deps != 'lowest'
+        run: composer install --no-progress
+      - if: matrix.deps == 'lowest'
+        run: composer update --no-progress --prefer-lowest --prefer-stable
+      - name: Installed Symfony
+        run: composer show symfony/http-kernel | grep -E '^versions'
       - run: vendor/bin/phpunit
