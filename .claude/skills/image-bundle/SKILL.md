@@ -371,6 +371,14 @@ ignored for JPEG (no lossless) and PNG (already lossless).
 **AVIF runtime requirement:** libheif built with AV1 encoder. On Debian/Ubuntu 24.04+ install `libheif-plugin-aomenc`
 (not in base image). Missing encoder → `ImagickException: no encode delegate for AVIF`.
 
+## Source files
+
+- Write sources atomically (temp file in the target directory, then `rename()`; `UploadedFile::move()` is atomic only
+  when `upload_tmp_dir` is on the same filesystem) and call `deleteBySource()` after replacing a file — a page
+  rendered mid-write caches a half-empty variant, dimensions and placeholder for good.
+- Animated GIF/APNG/WebP are processed from the first frame: the animation is lost.
+- A new ImageMagick does not invalidate the cache; purge when colours or formats change (e.g. `lcms` added).
+
 ## Cache management
 
 ```bash
