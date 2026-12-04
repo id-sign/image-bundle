@@ -284,19 +284,19 @@ class PlaceholderCacheTest extends TestCase
     }
 
     /**
-     * A custom source may accept a path the cache refuses: nothing could be cached, so nothing is generated — and the
-     * page renders instead of answering 500 on every render after a full decode.
+     * A custom source may accept a path the cache refuses: the developer's to fix, so the exception reaches the page —
+     * before the generator decodes anything.
      */
-    public function testPathTheCacheRefusesSkipsTheGenerator(): void
+    public function testPathTheCacheRefusesThrowsBeforeTheGenerator(): void
     {
         $storage = $this->createStub(\IdSign\ImageBundle\Cache\CacheStorageInterface::class);
         $storage->method('getAbsolutePath')->willThrowException(new \InvalidArgumentException('Invalid cache path segment'));
-        $logger = self::logger();
 
-        $cache = new PlaceholderCache($this->generator(null, calls: 0), new LocalFilesystemSource($this->sourceDir), new SourceSizeValidator(0), $storage, $logger);
+        $cache = new PlaceholderCache($this->generator(null, calls: 0), new LocalFilesystemSource($this->sourceDir), new SourceSizeValidator(0), $storage);
 
-        self::assertNull($cache->get('test.jpg'));
-        self::assertStringContainsString('cannot be cached', $logger->records[0][1] ?? '');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid cache path segment');
+        $cache->get('test.jpg');
     }
 
     public function testStagedFileIsRemovedWhenTheCacheCannotBeWritten(): void

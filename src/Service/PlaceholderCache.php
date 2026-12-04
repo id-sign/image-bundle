@@ -70,9 +70,9 @@ final class PlaceholderCache implements ResetInterface
 
         // A placeholder that cannot be cached would be decoded again on every render of every page that shows it.
         // Catches a cache directory with wrong permissions (the usual deployment mistake); a full disk still fails
-        // only at the write.
+        // only at the write. A path the cache refuses (a custom source accepting more) throws here, before any work.
         if (!$this->isCacheWritable($cachePath)) {
-            $this->logger?->warning('The placeholder of "{src}" cannot be cached (the cache directory is not writable, or the cache refuses the path), it is rendered without one.', ['src' => $src]);
+            $this->logger?->warning('The placeholder of "{src}" cannot be cached (the cache directory is not writable), it is rendered without one.', ['src' => $src]);
 
             return $this->memo[$src] = null;
         }
@@ -162,7 +162,7 @@ final class PlaceholderCache implements ResetInterface
         try {
             $staged = self::stage($content);
             $this->cacheStorage->write($cachePath, $staged);
-        } catch (\RuntimeException|\InvalidArgumentException $e) {
+        } catch (\RuntimeException $e) {
             // write() leaves the staged file behind when it fails before moving it (the directory cannot be created):
             // one temp file per image and render would pile up.
             if (null !== $staged) {
@@ -181,17 +181,12 @@ final class PlaceholderCache implements ResetInterface
     /**
      * Whether the cache file could be created: the nearest existing directory on its path is writable. A few stat()
      * calls, on a cache miss only.
+     *
+     * @throws \InvalidArgumentException for a path the cache refuses
      */
     private function isCacheWritable(string $cachePath): bool
     {
-        try {
-            $dir = \dirname($this->cacheStorage->getAbsolutePath($cachePath));
-        } catch (\InvalidArgumentException) {
-            // A path the source accepts but the cache refuses (a custom source with laxer rules): nothing can be cached,
-            // so nothing is generated.
-            return false;
-        }
-
+        $dir = \dirname($this->cacheStorage->getAbsolutePath($cachePath));
         while (!is_dir($dir) && \dirname($dir) !== $dir) {
             $dir = \dirname($dir);
         }

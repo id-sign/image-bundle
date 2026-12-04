@@ -44,27 +44,15 @@ class ImageMetadataReader implements ResetInterface
 
             try {
                 $dimensions = $this->readDimensions($src);
-            } catch (UnreadableSourceException $e) {
-                // The header read fine, the full read of a WebP with EXIF failed (a damaged body, a resource limit):
-                // expensive to repeat on every render, perhaps passing — marked broken for a while, like a
-                // placeholder (PlaceholderCache::BROKEN_RETRY_SECONDS).
-                $this->logger?->warning('The source image "{src}" cannot be read, it is rendered without dimensions: {message}', [
-                    'src' => $src,
-                    'message' => $e->getPrevious()?->getMessage() ?? $e->getMessage(),
-                    'exception' => $e,
-                ]);
-                $this->writeCache($src, $cachePath, json_encode(['broken' => true], \JSON_THROW_ON_ERROR));
-
-                return $this->cache[$src] = ['width' => 0, 'height' => 0];
             } catch (SourceTooLargeException) {
                 // Like a missing source: the page renders without height, the image URL answers 413.
                 return $this->cache[$src] = ['width' => 0, 'height' => 0];
             } catch (\ImagickException $e) {
                 // A broken source (text with an image extension, a JPEG cut before its scan data) fails in
-                // pingImage(), i.e. on the header: like a missing source, the page renders without height and the
-                // image URL fails in the controller. Kept in memory only, so a fixed file is picked up without
-                // deleteBySource(); the next request reads the header again, which is cheap. Logged on every
-                // render on purpose — a broken upload has to show up in the log.
+                // pingImage(), i.e. on the header — or, for a WebP with EXIF, in its full read (a damaged body, a
+                // resource limit of policy.xml): like a missing source, the page renders without height and the image
+                // URL fails in the controller. Kept in memory only, so a fixed file is picked up without
+                // deleteBySource(). Logged on every render on purpose: the file or the host's limits need fixing.
                 $this->logger?->warning('The source image "{src}" cannot be read, it is rendered without dimensions: {message}', [
                     'src' => $src,
                     'message' => $e->getMessage(),
@@ -150,15 +138,6 @@ class ImageMetadataReader implements ResetInterface
 
         $data = json_decode($content, true);
 
-        if (\is_array($data) && true === ($data['broken'] ?? null)) {
-            // Within the retry window: 0×0 without a read; after it a miss, one more attempt (overwritten). The age
-            // past PHP's stat cache, see PlaceholderCache::readCache().
-            clearstatcache(true, $path);
-            $modified = @filemtime($path);
-
-            return false !== $modified && time() - $modified < PlaceholderCache::BROKEN_RETRY_SECONDS ? ['width' => 0, 'height' => 0] : null;
-        }
-
         $width = \is_array($data) ? $data['width'] ?? null : null;
         $height = \is_array($data) ? $data['height'] ?? null : null;
 
@@ -183,11 +162,15 @@ class ImageMetadataReader implements ResetInterface
             $staged = self::stage($json);
             $this->cacheStorage->write($cachePath, $staged);
         } catch (\RuntimeException|\InvalidArgumentException $e) {
-            // An invalid path (a custom source accepting a path the cache refuses) costs a ping next time, not the page.
             // write() leaves the staged file behind when it fails before moving it: remove it, or one temp file per
             // image and render piles up.
             if (null !== $staged) {
                 @unlink($staged);
+            }
+
+            // A path the cache refuses (a custom source accepting more than the cache): the developer's to fix.
+            if ($e instanceof \InvalidArgumentException) {
+                throw $e;
             }
 
             // The dimensions are known; a cache that cannot be written (permissions, a full disk, a purge racing the
@@ -236,11 +219,7 @@ class ImageMetadataReader implements ResetInterface
             // ImageMagick's WebP coder returns from ping before it reads the EXIF chunk, so the orientation is lost.
             if ('WEBP' === $imagick->getImageFormat() && self::hasWebpExifFlag($sourcePath)) {
                 $imagick->clear();
-                try {
-                    $imagick->readImage($sourcePath.'[0]'); // first frame only, see ImagickProcessor
-                } catch (\ImagickException $e) {
-                    throw UnreadableSourceException::forSource($src, $e); // after the header: marked broken
-                }
+                $imagick->readImage($sourcePath.'[0]'); // first frame only, see ImagickProcessor
             }
 
             $width = $imagick->getImageWidth();
