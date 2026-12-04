@@ -194,8 +194,10 @@ class LocalFilesystemCacheStorage implements CacheStorageInterface
             throw new \RuntimeException(\sprintf('Failed to move file from %s to %s', $intermediate, $absolutePath));
         }
 
+        // @: the process owns the file it just renamed, so this fails only when a purge removed it meanwhile (or on a
+        // filesystem without chmod) — nothing to report, and not an ErrorException in debug
         if (null !== $this->filePermissions) {
-            chmod($absolutePath, $this->filePermissions);
+            @chmod($absolutePath, $this->filePermissions);
         }
     }
 

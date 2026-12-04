@@ -24,7 +24,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * sizes on every <source> and on <img>, and when the default is "auto, 100vw": no sizes given, loading="lazy", and the
  * file's aspect ratio known — otherwise the UA rule for sizes="auto" (contain-intrinsic-size from width/height) would
- * squash or distort the image. Fixtures: test.jpg 100×75, detailed.jpg 512×512.
+ * squash or distort the image — and when the srcset offers more than one candidate. Fixtures: test.jpg 100×75,
+ * detailed.jpg 512×512; device_sizes [80, 320, 640].
  */
 class ImageComponentSizesTest extends TestCase
 {
@@ -79,6 +80,9 @@ class ImageComponentSizesTest extends TestCase
         yield 'scale-down, larger source, given height' => [['src' => 'detailed.jpg', 'width' => 300, 'height' => 200, 'fit' => 'scale-down', 'loading' => 'lazy'], '100vw'];
         yield 'autoDimensions, missing source' => [['src' => 'missing.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => 'lazy'], '100vw'];
 
+        // a single candidate: nothing to pick, auto would only bring the UA rule
+        yield 'width below the smallest breakpoint' => [['src' => 'test.jpg', 'width' => 60, 'autoDimensions' => true, 'loading' => 'lazy'], '100vw'];
+
         // given sizes always win
         yield 'given sizes, lazy, ratio known' => [['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => 'lazy', 'sizes' => '50vw'], '50vw'];
         yield 'given auto' => [['src' => 'test.jpg', 'width' => 640, 'sizes' => 'auto, 50vw'], 'auto, 50vw'];
@@ -97,6 +101,17 @@ class ImageComponentSizesTest extends TestCase
         self::assertSame([$expected, $expected, $expected], $matches[2]);
     }
 
+    /**
+     * formats: [] — no <source>, <img> without srcset: one candidate, so no auto.
+     */
+    public function testNoAutoWithoutSources(): void
+    {
+        $html = self::normalizeHtml(self::renderComponent($this->component([]), ['src' => 'test.jpg', 'width' => 640, 'autoDimensions' => true, 'loading' => 'lazy']));
+
+        self::assertStringNotContainsString('<source', $html);
+        self::assertMatchesRegularExpression('/<img\b[^>]*\ssizes="100vw"/', $html);
+    }
+
     public function testSvgHasNoSizes(): void
     {
         $html = self::renderComponent($this->component(), ['src' => 'logo.svg', 'width' => 120, 'loading' => 'lazy', 'sizes' => '50vw', 'blur' => true]);
@@ -105,7 +120,10 @@ class ImageComponentSizesTest extends TestCase
         self::assertStringNotContainsString('background-image', $html);
     }
 
-    private function component(): ImageComponent
+    /**
+     * @param list<string> $formats
+     */
+    private function component(array $formats = ['avif', 'webp']): ImageComponent
     {
         $resolver = new CachePathResolver(new UrlSigner('test-secret'));
         $qualityResolver = new QualityResolver(80);
@@ -114,13 +132,13 @@ class ImageComponentSizesTest extends TestCase
 
         return new ImageComponent(
             new ImageAttributesResolver(
-                new SrcsetGenerator($resolver, [320, 640], '/_image'),
+                new SrcsetGenerator($resolver, [80, 320, 640], '/_image'), // 80: the scale-down and 300 px cases keep several candidates
                 $resolver,
                 new PlaceholderCache($this->createStub(PlaceholderGeneratorInterface::class), $source, new SourceSizeValidator(0), $storage),
                 new ImageMetadataReader($source, new SourceSizeValidator(0), $storage),
                 $qualityResolver,
-                new ImageUrlGenerator($resolver, new FormatNegotiator(['avif', 'webp']), $qualityResolver, '/_image', 4096),
-                ['avif', 'webp'],
+                new ImageUrlGenerator($resolver, new FormatNegotiator($formats), $qualityResolver, '/_image', 4096),
+                $formats,
                 '/_image',
                 false,
                 false,
