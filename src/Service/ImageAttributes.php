@@ -43,7 +43,11 @@ final class ImageAttributes implements \JsonSerializable
      *                                                              resolver, others from a decorator; attributes given
      *                                                              on <twig:Image> override them, except class,
      *                                                              data-controller and data-action, which
-     *                                                              ux-twig-component joins (both values)
+     *                                                              ux-twig-component joins (both values). Not src,
+     *                                                              width, height, sizes, srcset or style: the template
+     *                                                              prints those from their own fields, a second copy
+     *                                                              is ignored by the browser (not checked here — see
+     *                                                              withAttribute())
      */
     public function __construct(
         public readonly string $src,

@@ -7,7 +7,9 @@ namespace IdSign\ImageBundle\Tests\Twig\Component;
 use IdSign\ImageBundle\Cache\CachePathResolver;
 use IdSign\ImageBundle\Cache\LocalFilesystemCacheStorage;
 use IdSign\ImageBundle\Service\FormatNegotiator;
+use IdSign\ImageBundle\Service\ImageAttributes;
 use IdSign\ImageBundle\Service\ImageAttributesResolver;
+use IdSign\ImageBundle\Service\ImageAttributesResolverInterface;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
 use IdSign\ImageBundle\Service\ImageUrlGenerator;
 use IdSign\ImageBundle\Service\PlaceholderCache;
@@ -108,6 +110,28 @@ class ImageUsageCheckerTest extends TestCase
     }
 
     /**
+     * formats: [] — a raster image without <source>: the checks that do not depend on srcset still run.
+     */
+    public function testRasterWithoutSourcesIsStillChecked(): void
+    {
+        self::renderComponent($this->component(true, []), ['src' => 'test.jpg', 'width' => 640, 'height' => 300, 'loading' => 'lazy', 'fetchpriority' => 'high']);
+
+        self::assertCount(2, $this->records, implode("\n", array_column($this->records, 1)));
+        self::assertStringContainsString('loading="lazy" and fetchpriority="high"', $this->records[0][1]);
+        self::assertStringContainsString('the source ratio gives height', $this->records[1][1]);
+    }
+
+    /**
+     * A decorator of the resolver that sets sizes app-wide (the README's route): no "has no sizes" warning.
+     */
+    public function testSizesSetByADecoratorIsNotReported(): void
+    {
+        self::renderComponent($this->component(true, decorate: static fn (ImageAttributes $image): ImageAttributes => $image->withSizes('(min-width: 1024px) 33vw, 100vw')), ['src' => 'test.jpg', 'width' => 640]);
+
+        self::assertSame([], $this->records);
+    }
+
+    /**
      * The message as a PSR-3 logger shows it: {key} replaced from the context.
      *
      * @param array<mixed> $context
@@ -124,7 +148,11 @@ class ImageUsageCheckerTest extends TestCase
         return strtr($message, $replacements);
     }
 
-    private function component(bool $enabled): ImageComponent
+    /**
+     * @param list<string>                                      $formats
+     * @param (\Closure(ImageAttributes): ImageAttributes)|null $decorate
+     */
+    private function component(bool $enabled, array $formats = ['avif', 'webp'], ?\Closure $decorate = null): ImageComponent
     {
         $records = &$this->records;
         $logger = new class($records) extends AbstractLogger {
@@ -147,21 +175,39 @@ class ImageUsageCheckerTest extends TestCase
         $storage = new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770);
         $metadataReader = new ImageMetadataReader($source, new SourceSizeValidator(0), $storage);
 
+        $attributesResolver = new ImageAttributesResolver(
+            new SrcsetGenerator($resolver, [320, 640], '/_image'),
+            $resolver,
+            new PlaceholderCache($this->createStub(PlaceholderGeneratorInterface::class), $source, new SourceSizeValidator(0), $storage),
+            $metadataReader,
+            $qualityResolver,
+            new ImageUrlGenerator($resolver, new FormatNegotiator($formats), $qualityResolver, '/_image', 4096),
+            $formats,
+            '/_image',
+            false,
+            false,
+            null,
+            false,
+        );
+
+        if (null !== $decorate) {
+            $attributesResolver = new class($attributesResolver, $decorate) implements ImageAttributesResolverInterface {
+                /**
+                 * @param \Closure(ImageAttributes): ImageAttributes $decorate
+                 */
+                public function __construct(private readonly ImageAttributesResolverInterface $inner, private readonly \Closure $decorate)
+                {
+                }
+
+                public function resolve(string $src, int $width, ?int $height = null, ?string $fit = null, int|array|null $quality = null, string|false|null $watermark = null, ?bool $lossless = null, ?bool $autoDimensions = null, ?bool $blur = null, ?string $sizes = null, ?string $loading = null): ImageAttributes
+                {
+                    return ($this->decorate)($this->inner->resolve($src, $width, $height, $fit, $quality, $watermark, $lossless, $autoDimensions, $blur, $sizes, $loading));
+                }
+            };
+        }
+
         return new ImageComponent(
-            new ImageAttributesResolver(
-                new SrcsetGenerator($resolver, [320, 640], '/_image'),
-                $resolver,
-                new PlaceholderCache($this->createStub(PlaceholderGeneratorInterface::class), $source, new SourceSizeValidator(0), $storage),
-                $metadataReader,
-                $qualityResolver,
-                new ImageUrlGenerator($resolver, new FormatNegotiator(['avif', 'webp']), $qualityResolver, '/_image', 4096),
-                ['avif', 'webp'],
-                '/_image',
-                false,
-                false,
-                null,
-                false,
-            ),
+            $attributesResolver,
             $qualityResolver,
             4096,
             new ImageUsageChecker($metadataReader, $enabled, $logger),

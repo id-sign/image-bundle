@@ -16,8 +16,10 @@ a missing source: no `height`, nothing written to `meta.json` (a replaced file i
 controller (500).
 
 The blur placeholder had the same failure: a broken source with `blur` answered 500 on every page showing it — and so
-did any ImageMagick error while making the placeholder, or a cache directory that could not be written. Now the page
-renders without the placeholder (or without the height, for `meta.json`) and logs a warning. A broken header (cheap to
+did any ImageMagick error while making the placeholder, or a cache directory that could not be written. Now an
+unreadable source renders without the placeholder and without the height, with a warning. A cache directory that
+cannot be written keeps the height (the source is pinged again on the next render) and skips the placeholder (it would
+be decoded on every render), with a warning; a write that still fails (a full disk) keeps both. A broken header (cheap to
 retry) is kept in memory only, so a fixed file is picked up on the next request; a failure after the header (a PNG cut
 in half, a resource limit, a read error — expensive to decode again) is cached as `broken` for 10 minutes and then
 tried again, logged at each attempt. Find such sources with `grep -rlx broken --include='placeholder-*.txt'` in
