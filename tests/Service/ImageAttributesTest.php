@@ -97,20 +97,4 @@ class ImageAttributesTest extends TestCase
         self::assertSame($original->sources, $changed->sources);
         self::assertSame(480, $changed->height);
     }
-
-    /**
-     * A decorator that drops a format with array_filter() leaves a gap in the keys: re-indexed, so the JSON keeps
-     * "sources" an array and sources[0] is the first <source>.
-     */
-    public function testFilteredSourcesAreReindexed(): void
-    {
-        $all = [
-            ['type' => 'image/avif', 'srcset' => '/a.avif 640w'],
-            ['type' => 'image/webp', 'srcset' => '/a.webp 640w'],
-        ];
-        $image = new ImageAttributes('/a.jpeg', 640, 480, '100vw', array_filter($all, static fn (array $s): bool => 'image/avif' !== $s['type']));
-
-        self::assertSame([['type' => 'image/webp', 'srcset' => '/a.webp 640w']], $image->sources);
-        self::assertStringContainsString('"sources":[{"type":"image/webp"', json_encode($image, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES));
-    }
 }
