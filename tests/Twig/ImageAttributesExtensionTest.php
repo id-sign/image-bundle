@@ -8,6 +8,7 @@ use IdSign\ImageBundle\DependencyInjection\IdSignImageExtension;
 use IdSign\ImageBundle\Service\ImageAttributes;
 use IdSign\ImageBundle\Service\ImageAttributesResolverInterface;
 use IdSign\ImageBundle\Service\Placeholder;
+use IdSign\ImageBundle\Service\PlaceholderGeneratorInterface;
 use IdSign\ImageBundle\Tests\Twig\Component\RendersImageComponent;
 use IdSign\ImageBundle\Twig\Component\ImageComponent;
 use IdSign\ImageBundle\Twig\ImageAttributesExtension;
@@ -41,7 +42,7 @@ class ImageAttributesExtensionTest extends TestCase
         }
     }
 
-    private function container(bool $decorated = false): ContainerBuilder
+    private function container(bool $decorated = false, bool $generatorDecorated = false): ContainerBuilder
     {
         $container = new ContainerBuilder();
         $container->setParameter('kernel.project_dir', \dirname(__DIR__, 2));
@@ -57,6 +58,11 @@ class ImageAttributesExtensionTest extends TestCase
             $container->register('app.image_attributes', SizesAndPlaceholderDecorator::class)
                 ->setDecoratedService(ImageAttributesResolverInterface::class)
                 ->setArguments([new Reference('.inner')]);
+        }
+
+        if ($generatorDecorated) {
+            $container->register('app.placeholders', FlatPlaceholderGenerator::class)
+                ->setDecoratedService(PlaceholderGeneratorInterface::class);
         }
 
         $container->getDefinition(ImageComponent::class)->setPublic(true)->setShared(false);
@@ -117,7 +123,7 @@ class ImageAttributesExtensionTest extends TestCase
         $json = $this->twig($container, "{{ image_attributes('test.jpg', 640)|json_encode|raw }}");
 
         self::assertSame(2, substr_count($html, 'sizes="42vw"'), 'every <source>');
-        self::assertStringContainsString('style="background-image:url('.self::PNG.');', $html);
+        self::assertStringContainsString('style="background-image:url(&quot;'.self::PNG.'&quot;);', $html);
         self::assertStringContainsString(' data-blur-placeholder=""', $html);
 
         $data = json_decode($json, true, 512, \JSON_THROW_ON_ERROR);
@@ -125,6 +131,22 @@ class ImageAttributesExtensionTest extends TestCase
         self::assertSame('42vw', $data['sizes']);
         self::assertSame(self::PNG, $data['placeholder']);
         self::assertSame(['decoding' => 'async', 'data-blur-placeholder' => ''], $data['attributes']);
+    }
+
+    /**
+     * A generator registered over the interface alias changes the placeholder of the component, image_attributes()
+     * and image_placeholder() alike; the bundle still builds the data URI and caches under the generator's key.
+     */
+    public function testCustomGeneratorChangesThePlaceholderEverywhere(): void
+    {
+        $container = $this->container(generatorDecorated: true);
+
+        $html = self::normalizeHtml(self::renderComponent($this->component($container), ['src' => 'test.jpg', 'width' => 640, 'blur' => true, 'alt' => '']));
+        $output = $this->twig($container, "{{ image_attributes('test.jpg', 640, blur: true).placeholder }}|{{ image_placeholder('test.jpg') }}");
+
+        self::assertStringContainsString('url(&quot;'.FlatPlaceholderGenerator::GIF.'&quot;)', $html);
+        self::assertSame(FlatPlaceholderGenerator::GIF.'|'.FlatPlaceholderGenerator::GIF, $output);
+        self::assertFileExists($this->cacheDir.'/test.jpg/placeholder-flat-1.txt');
     }
 
     public function testImageAttributesChecksArgumentsWithItsOwnName(): void
@@ -143,6 +165,24 @@ class ImageAttributesExtensionTest extends TestCase
         self::assertStringStartsWith('data:image/jpeg;base64,', $placeholder);
         self::assertSame('none', $svg);
         self::assertSame('none', $missing);
+    }
+}
+
+/**
+ * A one-colour placeholder as an application could write it.
+ */
+final class FlatPlaceholderGenerator implements PlaceholderGeneratorInterface
+{
+    public const GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=';
+
+    public function generate(string $src): ?Placeholder
+    {
+        return Placeholder::fromBinary('image/gif', (string) base64_decode(substr(self::GIF, 22), true));
+    }
+
+    public function getCacheKey(): string
+    {
+        return 'flat-1';
     }
 }
 

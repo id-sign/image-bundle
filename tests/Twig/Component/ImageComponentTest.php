@@ -11,6 +11,8 @@ use IdSign\ImageBundle\Service\FormatNegotiator;
 use IdSign\ImageBundle\Service\ImageAttributesResolver;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
 use IdSign\ImageBundle\Service\ImageUrlGenerator;
+use IdSign\ImageBundle\Service\PlaceholderCache;
+use IdSign\ImageBundle\Service\PlaceholderGeneratorInterface;
 use IdSign\ImageBundle\Service\QualityResolver;
 use IdSign\ImageBundle\Service\SourceSizeValidator;
 use IdSign\ImageBundle\Service\SrcsetGenerator;
@@ -33,7 +35,7 @@ class ImageComponentTest extends TestCase
     private static function component(
         SrcsetGenerator $srcsetGenerator,
         CachePathResolver $cachePathResolver,
-        BlurPlaceholderGenerator $blurGenerator,
+        PlaceholderGeneratorInterface $placeholderGenerator,
         ImageMetadataReader $metadataReader,
         QualityResolver $qualityResolver,
         array $formats,
@@ -43,12 +45,19 @@ class ImageComponentTest extends TestCase
         ?string $defaultWatermark,
         int $maxWidth,
         bool $globalLossless,
+        ?string $placeholderCacheDir = null,
     ): ImageComponent {
         return new ImageComponent(
             new ImageAttributesResolver(
                 $srcsetGenerator,
                 $cachePathResolver,
-                $blurGenerator,
+                new PlaceholderCache(
+                    $placeholderGenerator,
+                    new LocalFilesystemSource(__DIR__.'/../../Fixtures'),
+                    new SourceSizeValidator(0),
+                    // Unused unless a test asks for blur; then it passes its own directory and checks it.
+                    new LocalFilesystemCacheStorage($placeholderCacheDir ?? sys_get_temp_dir().'/id_sign_image_component_unused', 3600, null, 0o770),
+                ),
                 $metadataReader,
                 $qualityResolver,
                 new ImageUrlGenerator($cachePathResolver, new FormatNegotiator($formats), $qualityResolver, $routePrefix, $maxWidth),
@@ -87,7 +96,7 @@ class ImageComponentTest extends TestCase
         return self::component(
             $srcsetGenerator,
             $resolver,
-            $this->createStub(BlurPlaceholderGenerator::class),
+            $this->createStub(PlaceholderGeneratorInterface::class),
             $this->createStub(ImageMetadataReader::class),
             $qualityResolver,
             ['avif', 'webp'],
@@ -105,7 +114,7 @@ class ImageComponentTest extends TestCase
         $signer = new UrlSigner('test-secret');
         $resolver = new CachePathResolver($signer);
         $srcsetGenerator = new SrcsetGenerator($resolver, [640, 750, 828, 1080, 1200, 1920, 2048, 3840], '/_image');
-        $blurGenerator = $this->createStub(BlurPlaceholderGenerator::class);
+        $blurGenerator = $this->createStub(PlaceholderGeneratorInterface::class);
         $this->metadataReader = $this->createMock(ImageMetadataReader::class);
 
         return self::component(
@@ -146,7 +155,7 @@ class ImageComponentTest extends TestCase
         $component = self::component(
             new SrcsetGenerator($resolver, [640, 1080], '/_image'),
             $resolver,
-            $this->createStub(BlurPlaceholderGenerator::class),
+            $this->createStub(PlaceholderGeneratorInterface::class),
             new ImageMetadataReader(
                 new LocalFilesystemSource(__DIR__.'/../../Fixtures'),
                 new SourceSizeValidator(0),
@@ -360,7 +369,7 @@ class ImageComponentTest extends TestCase
         self::assertTrue($component->isSvg());
         self::assertSame([], $component->getSources());
         self::assertSame('', $component->getFallbackSrc());
-        self::assertFalse($component->getShowBlur());
+        self::assertFalse($component->getImage()->hasPlaceholder());
     }
 
     public function testSvgSkipsAutoDimensions(): void
@@ -386,7 +395,7 @@ class ImageComponentTest extends TestCase
         $component = self::component(
             $srcsetGenerator,
             $resolver,
-            $this->createStub(BlurPlaceholderGenerator::class),
+            $this->createStub(PlaceholderGeneratorInterface::class),
             $this->createStub(ImageMetadataReader::class),
             new QualityResolver(80),
             ['avif', 'webp'],
@@ -418,7 +427,7 @@ class ImageComponentTest extends TestCase
         $component = self::component(
             $srcsetGenerator,
             $resolver,
-            $this->createStub(BlurPlaceholderGenerator::class),
+            $this->createStub(PlaceholderGeneratorInterface::class),
             $this->createStub(ImageMetadataReader::class),
             new QualityResolver(80),
             ['avif', 'webp'],
@@ -451,7 +460,7 @@ class ImageComponentTest extends TestCase
         $component = self::component(
             $srcsetGenerator,
             $resolver,
-            $this->createStub(BlurPlaceholderGenerator::class),
+            $this->createStub(PlaceholderGeneratorInterface::class),
             $this->createStub(ImageMetadataReader::class),
             new QualityResolver(80),
             ['avif', 'webp'],
@@ -584,7 +593,7 @@ class ImageComponentTest extends TestCase
         $component = self::component(
             new SrcsetGenerator($resolver, [640, 1080], '/_image'),
             $resolver,
-            $this->createStub(BlurPlaceholderGenerator::class),
+            $this->createStub(PlaceholderGeneratorInterface::class),
             new ImageMetadataReader(new LocalFilesystemSource(__DIR__.'/../../Fixtures'), new SourceSizeValidator(0), new LocalFilesystemCacheStorage($cacheDir, 3600, null, 0o770)),
             new QualityResolver(80),
             ['webp'],
@@ -621,7 +630,7 @@ class ImageComponentTest extends TestCase
         $component = self::component(
             new SrcsetGenerator($resolver, [640, 1080], '/_image'),
             $resolver,
-            new BlurPlaceholderGenerator($source, new SourceSizeValidator(0), new LocalFilesystemCacheStorage($cacheDir, 3600, null, 0o770), 10, 30),
+            new BlurPlaceholderGenerator($source, 10, 90),
             new ImageMetadataReader($source, new SourceSizeValidator(0), new LocalFilesystemCacheStorage($cacheDir, 3600, null, 0o770)),
             new QualityResolver(80),
             ['webp'],
@@ -631,6 +640,7 @@ class ImageComponentTest extends TestCase
             null,
             4096,
             false,
+            $cacheDir,
         );
         $component->src = 'missing.jpg';
         $component->width = 800;
@@ -640,7 +650,7 @@ class ImageComponentTest extends TestCase
 
         try {
             $component->postMount();
-            $blurDataUri = $component->getBlurDataUri();
+            $placeholder = $component->getImage()->placeholder;
             $cacheEntries = array_diff((array) scandir($cacheDir), ['.', '..']);
         } finally {
             rmdir($cacheDir);
@@ -648,7 +658,7 @@ class ImageComponentTest extends TestCase
 
         self::assertSame(800, $component->width);
         self::assertNull($component->getResolvedHeight());
-        self::assertNull($blurDataUri, 'no placeholder; 0.5 returned \'\', both are false in a template');
+        self::assertNull($placeholder);
         self::assertSame([], $cacheEntries);
     }
 

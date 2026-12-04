@@ -83,6 +83,61 @@ class PlaceholderTest extends TestCase
         Placeholder::fromDataUri($dataUri);
     }
 
+    public function testFromBinaryEncodesTheData(): void
+    {
+        $placeholder = Placeholder::fromBinary('image/gif', "GIF89a\x01\x00");
+
+        self::assertSame('data:image/gif;base64,'.base64_encode("GIF89a\x01\x00"), $placeholder->getDataUri());
+        self::assertSame('image/gif', $placeholder->getMimeType());
+        // What the bundle builds passes the check it runs when reading the cache.
+        self::assertSame($placeholder->getDataUri(), Placeholder::fromDataUri($placeholder->getDataUri())->getDataUri());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function invalidBinaryTypeProvider(): iterable
+    {
+        yield 'text/css' => ['text/css'];
+        yield 'with a parameter' => ['image/png;x=");'];
+        yield 'upper case' => ['IMAGE/PNG'];
+    }
+
+    #[DataProvider('invalidBinaryTypeProvider')]
+    public function testFromBinaryRefusesATypeOutsideTheList(string $mimeType): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('A placeholder must be of type');
+
+        Placeholder::fromBinary($mimeType, 'x');
+    }
+
+    public function testFromBinaryRefusesEmptyData(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        Placeholder::fromBinary('image/png', '');
+    }
+
+    /**
+     * No size cap on a generator's output: a regex would hit pcre.backtrack_limit on ~1 MB without JIT and answer
+     * false ("invalid") on every render. strspn is linear and exact.
+     */
+    public function testInvalidCharacterAtTheEndOfAMegabyteIsRefusedInLinearTime(): void
+    {
+        $body = str_repeat('QUJD', 262_144); // 1 MiB of base64
+        $start = hrtime(true);
+
+        try {
+            Placeholder::fromDataUri('data:image/png;base64,'.substr($body, 0, -1).'"');
+            self::fail('The quote must be refused.');
+        } catch (\InvalidArgumentException) {
+        }
+
+        self::assertLessThan(0.5, (hrtime(true) - $start) / 1e9);
+        self::assertSame(\strlen($body) + 22, \strlen(Placeholder::fromDataUri('data:image/png;base64,'.$body)->getDataUri()));
+    }
+
     public function testMimeTypesAreTheDocumentedList(): void
     {
         self::assertSame(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/svg+xml'], Placeholder::MIME_TYPES);

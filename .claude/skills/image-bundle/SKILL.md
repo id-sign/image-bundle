@@ -143,6 +143,28 @@ except camera JPEGs in Adobe RGB mode, recognised by EXIF `R03`) and then stripp
 SVG files render as plain `<img>` — no processing, no `<picture>`. Served via `route_prefix` (copied to cache), no HMAC;
 `image_url()` and `ImageUrlGenerator` return the same passthrough URL for `.svg`.
 
+### Blur placeholder (`blur`)
+
+Blurred on the server (sample of `blur.size` px on the longer side → Gaussian 4× → blur → JPEG q90 4:4:4) and inlined
+as `background-image` in `<img style>` with `cover`/`center`/`content-box`; `<img>` gets `data-blur-placeholder`. No CSS
+`filter`, no `onload`, no JS — the placeholder stays under the image, the opaque image covers it.
+
+- None for a missing, unreadable (warning in the log) or oversized source, SVG, and by default a source with
+  transparent pixels (it would show through). `blur.transparent: true` gives them one — the app must then remove the
+  background after load with its own script: register `load`/`error` listeners in the capture phase on `document`
+  first, then handle `img[data-blur-placeholder]` already `complete`; `await img.decode()` before
+  `img.style.backgroundImage = 'none'`; add `<noscript><style>[data-blur-placeholder]{background-image:none!important}
+  </style></noscript>`. README has the script.
+- Needs `style-src 'unsafe-inline'` and `img-src data:` (without: no placeholder, image sharp). `object-fit: contain`
+  in a box of another ratio shows blurred bars. ~330 B of HTML per image after gzip; `blur.quality` below 90 blotchy.
+- Cached as `{src}/placeholder-{key}.txt` (`none` = no placeholder); the key holds the settings, so changing them needs
+  no purge.
+- Custom placeholders: implement `PlaceholderGeneratorInterface` (`generate(string $src): ?Placeholder` returning
+  `Placeholder::fromBinary($mimeType, $data)`, type from jpeg/png/webp/gif/avif/svg+xml; `getCacheKey()` — change it
+  when the output changes) and point the service alias to it (or decorate). The bundle checks existence and source
+  limits before calling it and caches the result; throw `UnreadableSourceException` for "retry next request". Keep the
+  output small — it goes into every page.
+
 ## Configuration
 
 ```yaml
@@ -163,8 +185,9 @@ id_sign_image:
         path: ~                     # absolute; default: %kernel.project_dir%/public + route_prefix
     blur:
         enabled: false
-        size: 10                    # 1-64
-        quality: 30                 # 1-100
+        size: 10                    # 1-64, longer side of the sample (bitmap is 4×)
+        quality: 90                 # 1-100; below 90 blotchy
+        transparent: false          # true: transparent sources get one too — needs the app's own script (below)
     default_watermark: ~            # a profile name from watermarks, or null
     watermarks:                     # names: letters, digits, "_", "-" — kept verbatim, used in URLs
         copyright:
@@ -396,17 +419,18 @@ component replaces it with the source dimensions).
 For images inserted by Alpine/client code, JSON APIs and CSS backgrounds. `ImageAttributesResolverInterface` decides
 `<source>`/`srcset`/`sizes`/placeholder for the component too; `image_attributes(src, width, …props, sizes, loading)`
 and `$resolver->resolve(…)` return `ImageAttributes` (`src`, `width`, `height`, `sizes`, `sources` [{type, srcset}],
-`placeholder` data URI or null, `attributes` incl. `decoding` and `data-blur-placeholder`), `JsonSerializable`.
+`placeholder` data URI or null, `placeholderStyle` {css property: value}, `attributes` incl. `decoding` and `data-blur-placeholder`), `JsonSerializable`.
 
 ```twig
 <div x-data="{ image: {{ image_attributes(src, 640, autoDimensions: true, blur: true)|json_encode|e('html_attr') }} }">
 ```
 
-- Client code sets the placeholder via `` el.style.backgroundImage = `url('${image.placeholder}')` ``, never by
-  concatenating style text, and sets every entry of `attributes` (`data-blur-placeholder` included) on `<img>`.
+- Client code sets every entry of `placeholderStyle` with `el.style.setProperty(property, value)`, never by
+  concatenating style text, and every entry of `attributes` (`data-blur-placeholder` included) on `<img>`.
 - `image-set()` backgrounds: one width per format from `image_url(src, 1920, format: 'avif'|'webp'|'jpeg')` — it
   selects by type and density, not width.
-- `image_placeholder(src)`: the placeholder alone (ignores `blur.enabled`), `null` for SVG/missing; prints as data URI.
+- `image_placeholder(src)`: the placeholder alone (ignores `blur.enabled`), `null` for SVG/missing/broken/oversized or
+  transparent (default); prints as data URI.
 - App-wide output changes (a `sizes` rule, an extra attribute): decorate `ImageAttributesResolverInterface`
   (`#[AsDecorator]`), use `withSizes()`/`withPlaceholder()`/`withAttribute()`. One decorator changes the component and
   JSON alike; `image_placeholder()` bypasses it. Public API since 0.6.
@@ -415,7 +439,7 @@ and `$resolver->resolve(…)` return `ImageAttributes` (`src`, `width`, `height`
 
 ```php
 // Inject CacheStorageInterface, then:
-$cacheStorage->deleteBySource('uploads/photo.jpg');   // all variants + meta.json/blur.txt
+$cacheStorage->deleteBySource('uploads/photo.jpg');   // all variants + meta.json/placeholder-*.txt
 $cacheStorage->deleteBySource('icons/logo.svg');      // cached SVG file
 $cacheStorage->deleteBySource('@reference/logo.png'); // image from a named source
 $cacheStorage->deleteBySource('uploads/2024');        // everything below a directory prefix
@@ -428,8 +452,12 @@ Call it whenever a source image is replaced or deleted — cached variants are s
 See "From v0.5.0 or earlier" in the bundle's UPGRADE.md. In short: a broken source (unreadable header) with
 `autoDimensions` or `fit="scale-down"` no longer takes the page down with a 500 — it renders without `height` and is
 logged as a warning; warnings go to the Monolog channel `id_sign_image` (ICC-profile warnings used to go to `app`);
-new `image_attributes()`/`image_placeholder()` and the decoratable `ImageAttributesResolverInterface`; `<img>` with a
-placeholder gets `data-blur-placeholder`; `ImageComponent`'s constructor changed (only matters when built by hand).
+new `image_attributes()`/`image_placeholder()` and the decoratable `ImageAttributesResolverInterface`; the blur
+placeholder is blurred on the server (no `filter`/`onload`, `data-blur-placeholder` on `<img>`), transparent sources
+lose it unless `blur.transparent` (+ own script), `blur.size` = longer side, `blur.quality` default 90, cache file
+`placeholder-{key}.txt` (old `blur.txt` stays until purge, one-off regeneration after deploy), custom placeholders via
+`PlaceholderGeneratorInterface` (`BlurPlaceholderGenerator` is its final default, no longer called directly); the
+component template variables are now just `image`; `ImageComponent`'s constructor changed.
 
 ## Upgrading from v0.4.0 or earlier
 

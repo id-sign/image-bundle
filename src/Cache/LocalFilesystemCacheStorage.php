@@ -76,7 +76,7 @@ class LocalFilesystemCacheStorage implements CacheStorageInterface
         $dir = \dirname($absolutePath);
 
         // flock() on the target directory itself: no lock files to leave behind or to purge, and the
-        // variants of one source share a single lock (meta.json and blur.txt go through the lock-free write()).
+        // variants of one source share a single lock (meta.json and placeholders go through the lock-free write()).
         $lockHandle = $this->lockDirectory($dir);
 
         // If we can't obtain a lock (Windows, exotic FS), fall back to an unlocked write.

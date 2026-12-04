@@ -78,8 +78,9 @@ id_sign_image:
     # Blur placeholder
     blur:
         enabled: false          # Global default, can be overridden per component
-        size: 10                # Placeholder width in pixels, 1-64 (inlined as a data URI into every page)
-        quality: 30             # JPEG quality of the placeholder
+        size: 10                # Longer side of the placeholder sample in pixels, 1-64 (inlined into every page)
+        quality: 90             # JPEG quality of the placeholder; below 90 the codec blocks show as blotches
+        transparent: false      # true: placeholders for transparent sources too — needs your own script, see `blur`
 
     # Default watermark profile applied to all images (null = no watermark); must be one of the profiles below
     default_watermark: ~
@@ -339,13 +340,106 @@ when the component is rendered, `image_url()` is called or `ImageUrlGenerator` b
 
 ### `blur`
 
-Enables an inline blur placeholder. A tiny 10px-wide JPEG thumbnail is base64-encoded and rendered as a CSS
-`background-image` with `filter: blur(20px)`. Once the full image loads, the placeholder is removed via `onload`. The
-placeholder is generated on-demand and cached on disk. When the source image does not exist, no placeholder is rendered
-and the image itself returns 404. An `<img>` with a placeholder carries the attribute `data-blur-placeholder` — a hook
-for your own scripts and CSS, which should not rely on the inline `style`.
+Shows a blurred placeholder while the image loads. The blur is in the placeholder bitmap itself: the source is shrunk to
+`blur.size` px on its longer side (10 by default), enlarged 4× with a Gaussian filter and blurred on the server, and
+inlined as a JPEG data URI in the `style` of `<img>`:
+
+```html
+<img src="…" width="1200" height="600"
+     style="background-image:url(&quot;data:image/jpeg;base64,…&quot;);background-size:cover;background-position:center;background-repeat:no-repeat;background-clip:content-box;background-origin:content-box;"
+     decoding="async" data-blur-placeholder="" alt="…">
+```
+
+No CSS `filter`, no `onload`, no JavaScript: the browser stretches the bitmap as a background and the opaque image
+covers it once loaded. The background stays under the image. A `style` you give is appended. `<img>` with a placeholder
+carries `data-blur-placeholder` (without one it does not) — a hook for your scripts and CSS, which should not rely on
+the inline `style`.
+
+- **No placeholder** for a missing source (the image URL answers 404), one above the source limits, one that cannot be
+  read (logged as a warning), an SVG — and by default a source with transparent pixels, see below.
+- **`object-fit: contain`** (or `scale-down`) in a box of another aspect ratio leaves blurred bars next to the image:
+  the background fills the box. Use the placeholder with `fit="cover"` or an image whose box has its aspect ratio.
+- **CSP:** the placeholder needs `style-src 'unsafe-inline'` (inline style) and `img-src data:`. Without them the
+  browser drops the placeholder and the image renders sharp as usual — nothing breaks.
+- **HTML size:** every page carries the placeholder of every image that has one. Binary size before base64 (+⅓) for
+  photos, by `blur.size` and `blur.quality`:
+
+  | `blur.size` | `quality: 90` | `quality: 100` |
+  |-------------|---------------|----------------|
+  | 10          | 460–600 B     | 0.9–1.4 kB     |
+  | 16          | 660–900 B     | 1.7–2.7 kB     |
+  | 32          | 1.2–1.9 kB    | 4.7–7.6 kB     |
+  | 64          | 2.3–4.6 kB    | 9–22 kB        |
+
+  After gzip the default costs ~330 B of HTML per landscape photo. Below `quality: 90` the JPEG blocks stretched ~25×
+  show as blotches.
+- Generated on demand, cached in the source's cache directory as `placeholder-{key}.txt`; the key holds the settings,
+  so changing `blur.size`, `blur.quality` or `blur.transparent` generates new placeholders without a purge.
 
 Can be set globally via `blur.enabled` in bundle configuration. The component attribute overrides the global setting.
+
+#### Transparent sources
+
+A placeholder under an image with transparent pixels would show through for good, so by default such a source (one
+transparent pixel is enough; a fully opaque RGBA PNG still gets one) renders without a placeholder. Typical case:
+product photos on a transparent background. `blur.transparent: true` gives them a placeholder — then your application
+has to remove it once the image has loaded:
+
+```html
+<script>
+    // Register first, then handle the images already loaded — the other order misses an image that completes
+    // in between. Capture phase on document also covers images inserted later (htmx, Alpine).
+    const clearPlaceholder = (img) => img.decode().catch(() => {}).then(() => { img.style.backgroundImage = 'none'; });
+    const isPlaceholderImage = (target) => target instanceof HTMLImageElement && target.hasAttribute('data-blur-placeholder');
+    document.addEventListener('load', (e) => { if (isPlaceholderImage(e.target)) clearPlaceholder(e.target); }, true);
+    document.addEventListener('error', (e) => { if (isPlaceholderImage(e.target)) e.target.style.backgroundImage = 'none'; }, true);
+    document.querySelectorAll('img[data-blur-placeholder]').forEach((img) => { if (img.complete) clearPlaceholder(img); });
+</script>
+<noscript><style>[data-blur-placeholder]{background-image:none!important}</style></noscript>
+```
+
+Waiting for `decode()` keeps the image from flashing; removing the background from opaque images as well does no harm.
+The `<noscript>` rule hides placeholders when JavaScript is off; when the script fails to run, they stay — keep it
+in a file your CSP allows.
+
+#### Custom placeholders
+
+The placeholder comes from `PlaceholderGeneratorInterface` — point its service alias to your own implementation, or
+decorate it, and the component, `image_attributes()` and `image_placeholder()` use it:
+
+```php
+use IdSign\ImageBundle\Service\Placeholder;
+use IdSign\ImageBundle\Service\PlaceholderGeneratorInterface;
+
+final class DominantColourPlaceholder implements PlaceholderGeneratorInterface
+{
+    public function generate(string $src): ?Placeholder
+    {
+        return Placeholder::fromBinary('image/png', $this->onePixelPng($src)); // null = no placeholder
+    }
+
+    public function getCacheKey(): string
+    {
+        return 'colour-1'; // change it whenever the output changes: new cache files, no purge
+    }
+}
+```
+
+```yaml
+# config/services.yaml
+IdSign\ImageBundle\Service\PlaceholderGeneratorInterface:
+    alias: App\Image\DominantColourPlaceholder
+```
+
+- Return data and a type, `Placeholder::fromBinary($mimeType, $data)` — the bundle builds the data URI. Types:
+  `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `image/avif`, `image/svg+xml`; anything else throws. External
+  URLs are not possible: a placeholder fetched from elsewhere would arrive as late as the image.
+- The bundle checks around your generator: the source exists and fits `max_source_bytes` / `max_source_pixels` before
+  `generate()` runs; the result (a placeholder or `null`) is cached as `placeholder-{getCacheKey()}.txt`, read without
+  TTL. Throw `UnreadableSourceException` for a source that cannot be read for now (not cached, retried on the next
+  request); any other exception reaches the page.
+- Your generator decides about transparent sources itself; `blur.transparent` applies to the default one.
+- The output goes into the HTML of every page with the image — keep it to a few hundred bytes (see the table above).
 
 ### `quality`
 
@@ -1002,7 +1096,8 @@ markup is built elsewhere: images inserted by Alpine or other client code, a JSO
 htmx swaps in is rendered on the server, so the component works there as it is.
 
 `image_attributes()` takes the component's props by the same names, plus `sizes` and `loading`, and returns an
-`ImageAttributes` object (`src`, `width`, `height`, `sizes`, `sources`, `placeholder`, `attributes`). `|json_encode`
+`ImageAttributes` object (`src`, `width`, `height`, `sizes`, `sources`, `placeholder`, `placeholderStyle`,
+`attributes`). `|json_encode`
 gives:
 
 ```json
@@ -1016,16 +1111,25 @@ gives:
     {"type": "image/webp", "srcset": "/_image/uploads/photo.jpg/5080…_320_auto_none_80.webp 320w, … 640w"}
   ],
   "placeholder": "data:image/jpeg;base64,/9j/4AAQ…",
+  "placeholderStyle": {
+    "background-image": "url(\"data:image/jpeg;base64,/9j/4AAQ…\")",
+    "background-size": "cover",
+    "background-position": "center",
+    "background-repeat": "no-repeat",
+    "background-clip": "content-box",
+    "background-origin": "content-box"
+  },
   "attributes": {"decoding": "async", "data-blur-placeholder": ""}
 }
 ```
 
-`placeholder` is `null` without one, `attributes` holds the further `<img>` attributes (`data-blur-placeholder` only
-with a placeholder). For an SVG source `sources` is empty and `sizes` is `null`, like the component renders it.
+`placeholder` is `null` and `placeholderStyle` empty without one, `attributes` holds the further `<img>` attributes
+(`data-blur-placeholder` only with a placeholder). For an SVG source `sources` is empty and `sizes` is `null`, like the component renders it.
 
-**Alpine (or any client code):** set the placeholder through `el.style.backgroundImage`, not by concatenating style
-text (`:style="'background-image:…' + …"`): a property takes one value, so nothing in the data can append another
-declaration. Set `data-blur-placeholder` together with it — scripts that look for placeholders find images by it.
+**Alpine (or any client code):** set the placeholder property by property — `el.style.setProperty()` for each entry
+of `placeholderStyle` — not by concatenating style text (`:style="'background-image:…' + …"`): a property takes one
+value, so nothing in the data can append another declaration. Set `data-blur-placeholder` together with it (it is in
+`attributes`) — the script for transparent sources finds images by it.
 Keep `width` and `height` on the inserted `<img>`; a `sizes` of `auto, …` works only with `loading="lazy"` and a
 `height` with the real aspect ratio of the file.
 
@@ -1038,11 +1142,7 @@ Keep `width` and `height` on the inserted `<img>`; a `sizes` of `auto, …` work
         <img :src="image.src" :width="image.width" :height="image.height" alt="" loading="lazy"
              x-init="
                  Object.entries(image.attributes).forEach(([name, value]) => $el.setAttribute(name, value));
-                 if (image.placeholder) {
-                     $el.style.backgroundImage = `url('${image.placeholder}')`;
-                     $el.style.backgroundSize = 'cover';
-                     $el.addEventListener('load', () => $el.style.backgroundImage = 'none', { once: true });
-                 }
+                 Object.entries(image.placeholderStyle).forEach(([property, value]) => $el.style.setProperty(property, value));
              ">
     </picture>
 </div>
@@ -1075,7 +1175,8 @@ one width per format — build it from `image_url()`:
 ```
 
 **Placeholder alone:** `image_placeholder(src)` returns the placeholder of a source — whatever `blur.enabled` says — or
-`null` (SVG, missing source or one above the source limits); it prints as its data URI:
+`null` (SVG, a missing, unreadable or oversized source, a transparent one unless `blur.transparent`); it prints as its
+data URI. A custom generator applies here too:
 
 ```twig
 {% set placeholder = image_placeholder('uploads/hero.jpg') %}

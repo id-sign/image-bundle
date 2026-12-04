@@ -5,14 +5,19 @@ declare(strict_types=1);
 namespace IdSign\ImageBundle\Tests\Service;
 
 use IdSign\ImageBundle\Cache\CachePathResolver;
-use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
+use IdSign\ImageBundle\Cache\LocalFilesystemCacheStorage;
 use IdSign\ImageBundle\Service\FormatNegotiator;
 use IdSign\ImageBundle\Service\ImageAttributesResolver;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
 use IdSign\ImageBundle\Service\ImageUrlGenerator;
+use IdSign\ImageBundle\Service\Placeholder;
+use IdSign\ImageBundle\Service\PlaceholderCache;
+use IdSign\ImageBundle\Service\PlaceholderGeneratorInterface;
 use IdSign\ImageBundle\Service\QualityResolver;
+use IdSign\ImageBundle\Service\SourceSizeValidator;
 use IdSign\ImageBundle\Service\SrcsetGenerator;
 use IdSign\ImageBundle\Service\UrlSigner;
+use IdSign\ImageBundle\Source\LocalFilesystemSource;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -20,7 +25,21 @@ class ImageAttributesResolverTest extends TestCase
 {
     private const DATA_URI = 'data:image/jpeg;base64,/9j/4AAQ';
 
-    private function resolver(bool $blurEnabled = false, ?BlurPlaceholderGenerator $blurGenerator = null): ImageAttributesResolver
+    private string $cacheDir;
+
+    protected function setUp(): void
+    {
+        $this->cacheDir = sys_get_temp_dir().'/id_sign_image_resolver_'.uniqid();
+    }
+
+    protected function tearDown(): void
+    {
+        if (is_dir($this->cacheDir)) {
+            exec('rm -rf '.escapeshellarg($this->cacheDir));
+        }
+    }
+
+    private function resolver(bool $blurEnabled = false, ?PlaceholderGeneratorInterface $generator = null): ImageAttributesResolver
     {
         $cachePathResolver = new CachePathResolver(new UrlSigner('test-secret'));
         $qualityResolver = new QualityResolver(80);
@@ -30,7 +49,12 @@ class ImageAttributesResolverTest extends TestCase
         return new ImageAttributesResolver(
             new SrcsetGenerator($cachePathResolver, [320, 640], '/_image'),
             $cachePathResolver,
-            $blurGenerator ?? $this->createStub(BlurPlaceholderGenerator::class),
+            new PlaceholderCache(
+                $generator ?? $this->createStub(PlaceholderGeneratorInterface::class),
+                new LocalFilesystemSource(__DIR__.'/../Fixtures'),
+                new SourceSizeValidator(0),
+                new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770),
+            ),
             $metadataReader,
             $qualityResolver,
             new ImageUrlGenerator($cachePathResolver, new FormatNegotiator(['avif', 'webp']), $qualityResolver, '/_image', 4096),
@@ -59,7 +83,7 @@ class ImageAttributesResolverTest extends TestCase
     #[DataProvider('blurOffProvider')]
     public function testPlaceholderIsNotGeneratedWhenBlurIsOff(bool $blurEnabled, ?bool $blur): void
     {
-        $generator = $this->createMock(BlurPlaceholderGenerator::class);
+        $generator = $this->createMock(PlaceholderGeneratorInterface::class);
         $generator->expects($this->never())->method('generate');
         $resolver = $this->resolver($blurEnabled, $generator);
 
@@ -81,8 +105,9 @@ class ImageAttributesResolverTest extends TestCase
     #[DataProvider('blurOnProvider')]
     public function testPlaceholderComesFromTheGenerator(bool $blurEnabled, ?bool $blur): void
     {
-        $generator = $this->createMock(BlurPlaceholderGenerator::class);
-        $generator->expects($this->once())->method('generate')->with('test.jpg')->willReturn(self::DATA_URI);
+        $generator = $this->createMock(PlaceholderGeneratorInterface::class);
+        $generator->expects($this->once())->method('generate')->with('test.jpg')->willReturn(Placeholder::fromDataUri(self::DATA_URI));
+        $generator->method('getCacheKey')->willReturn('test');
         $resolver = $this->resolver($blurEnabled, $generator);
 
         $attributes = $resolver->resolve('test.jpg', 640, blur: $blur);
@@ -92,11 +117,12 @@ class ImageAttributesResolverTest extends TestCase
 
     public function testNoPlaceholderWhenTheGeneratorHasNone(): void
     {
-        $generator = $this->createStub(BlurPlaceholderGenerator::class);
-        $generator->method('generate')->willReturn('');
+        $generator = $this->createStub(PlaceholderGeneratorInterface::class);
+        $generator->method('generate')->willReturn(null);
+        $generator->method('getCacheKey')->willReturn('test');
         $resolver = $this->resolver(false, $generator);
 
-        self::assertNull($resolver->resolve('missing.jpg', 640, blur: true)->placeholder);
+        self::assertNull($resolver->resolve('test.jpg', 640, blur: true)->placeholder);
     }
 
     public function testRasterAttributes(): void
@@ -121,7 +147,7 @@ class ImageAttributesResolverTest extends TestCase
 
     public function testSvgHasNoSourcesSizesOrPlaceholder(): void
     {
-        $generator = $this->createMock(BlurPlaceholderGenerator::class);
+        $generator = $this->createMock(PlaceholderGeneratorInterface::class);
         $generator->expects($this->never())->method('generate');
         $resolver = $this->resolver(true, $generator);
 

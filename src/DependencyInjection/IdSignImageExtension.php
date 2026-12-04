@@ -48,6 +48,7 @@ class IdSignImageExtension extends Extension implements PrependExtensionInterfac
         $container->setParameter('id_sign_image.blur.enabled', $config['blur']['enabled']);
         $container->setParameter('id_sign_image.blur.size', $config['blur']['size']);
         $container->setParameter('id_sign_image.blur.quality', $config['blur']['quality']);
+        $container->setParameter('id_sign_image.blur.transparent', $config['blur']['transparent']);
         $container->setParameter('id_sign_image.default_watermark', $config['default_watermark']);
         $container->setParameter('id_sign_image.watermarks', $config['watermarks']);
         $container->setParameter('id_sign_image.file_permissions', $config['file_permissions']);

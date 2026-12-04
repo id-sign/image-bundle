@@ -54,11 +54,20 @@ services:
         arguments:
             $configuredFormats: '%id_sign_image.formats%'
 
-    # meta.json / blur.txt go through the CacheStorageInterface (atomic writes, permissions, directories).
+    # The default placeholder. Re-point the PlaceholderGeneratorInterface alias (or decorate it) for other placeholders;
+    # PlaceholderCache keeps the source checks, the cache file and the data URI for every generator.
     IdSign\ImageBundle\Service\BlurPlaceholderGenerator:
         arguments:
             $blurSize: '%id_sign_image.blur.size%'
             $blurQuality: '%id_sign_image.blur.quality%'
+            $blurTransparent: '%id_sign_image.blur.transparent%'
+        tags: [{ name: monolog.logger, channel: id_sign_image }]
+
+    IdSign\ImageBundle\Service\PlaceholderGeneratorInterface:
+        alias: IdSign\ImageBundle\Service\BlurPlaceholderGenerator
+
+    # meta.json / placeholder-*.txt go through the CacheStorageInterface (atomic writes, permissions, directories).
+    IdSign\ImageBundle\Service\PlaceholderCache:
         tags: [{ name: monolog.logger, channel: id_sign_image }]
 
     IdSign\ImageBundle\Service\ImageMetadataReader:

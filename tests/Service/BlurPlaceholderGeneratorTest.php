@@ -4,149 +4,209 @@ declare(strict_types=1);
 
 namespace IdSign\ImageBundle\Tests\Service;
 
-use IdSign\ImageBundle\Cache\LocalFilesystemCacheStorage;
 use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
-use IdSign\ImageBundle\Service\SourceSizeValidator;
+use IdSign\ImageBundle\Service\Placeholder;
+use IdSign\ImageBundle\Service\UnreadableSourceException;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
 
+/**
+ * The default generator alone; PlaceholderCacheTest covers the cache, the source checks and the "none" marker.
+ */
 class BlurPlaceholderGeneratorTest extends TestCase
 {
-    private string $cacheDir;
-
-    protected function setUp(): void
+    private static function generator(int $size = 10, int $quality = 90, bool $transparent = false, ?AbstractLogger $logger = null, string $dir = __DIR__.'/../Fixtures'): BlurPlaceholderGenerator
     {
-        $this->cacheDir = sys_get_temp_dir().'/id_sign_image_blur_test_'.uniqid();
+        return new BlurPlaceholderGenerator(new LocalFilesystemSource($dir), $size, $quality, $transparent, $logger);
     }
 
-    protected function tearDown(): void
+    private static function decode(?Placeholder $placeholder): \Imagick
     {
-        @unlink($this->cacheDir.'/rotated.jpg/blur.txt');
-        @rmdir($this->cacheDir.'/rotated.jpg');
-        @unlink($this->cacheDir.'/p3.jpg/blur.txt');
-        @rmdir($this->cacheDir.'/p3.jpg');
-        @unlink($this->cacheDir.'/adobergb-r03.jpg/blur.txt');
-        @rmdir($this->cacheDir.'/adobergb-r03.jpg');
-        @rmdir($this->cacheDir);
-    }
-
-    public function testPlaceholderFollowsExifOrientation(): void
-    {
-        $generator = new BlurPlaceholderGenerator(
-            new LocalFilesystemSource(__DIR__.'/../Fixtures'),
-            new SourceSizeValidator(0),
-            new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770),
-            10,
-            30,
-        );
-
-        $dataUri = $generator->generate('rotated.jpg');
-
+        self::assertNotNull($placeholder);
+        self::assertSame('image/jpeg', $placeholder->getMimeType());
         $imagick = new \Imagick();
-        $imagick->readImageBlob((string) base64_decode(substr($dataUri, \strlen('data:image/jpeg;base64,')), true));
+        $imagick->readImageBlob((string) base64_decode(substr($placeholder->getDataUri(), \strlen('data:image/jpeg;base64,')), true));
 
-        self::assertSame(10, $imagick->getImageWidth());
-        self::assertGreaterThan(10, $imagick->getImageHeight());
+        return $imagick;
+    }
+
+    /**
+     * @return iterable<string, array{string, int, int}>
+     */
+    public static function dimensionsProvider(): iterable
+    {
+        yield 'landscape 100x75: sample 10x8' => ['test.jpg', 40, 32];
+        yield 'EXIF orientation, displayed 30x40: sample 8x10' => ['rotated.jpg', 32, 40];
+        yield 'tall 20x100: the longer side limits the sample to 2x10' => ['tall.jpg', 8, 40];
+    }
+
+    /**
+     * The bitmap is the sample enlarged 4× exactly; the sample is blur.size on the longer side, so a tall image does
+     * not blow up the HTML.
+     */
+    #[DataProvider('dimensionsProvider')]
+    public function testBitmapIsTheSampleOnItsLongerSideEnlargedFourTimes(string $src, int $width, int $height): void
+    {
+        $imagick = self::decode(self::generator()->generate($src));
+
+        self::assertSame([$width, $height], [$imagick->getImageWidth(), $imagick->getImageHeight()]);
+    }
+
+    public function testExtremeAspectRatioKeepsAtLeastOnePixel(): void
+    {
+        $dir = sys_get_temp_dir().'/id_sign_image_blur_strip_'.uniqid();
+        mkdir($dir);
+        $strip = new \Imagick();
+        $strip->newImage(1200, 1, 'black');
+        $strip->setImageFormat('png');
+        $strip->writeImage($dir.'/strip.png');
+
+        try {
+            $imagick = self::decode(self::generator(dir: $dir)->generate('strip.png'));
+        } finally {
+            unlink($dir.'/strip.png');
+            rmdir($dir);
+        }
+
+        self::assertSame([40, 4], [$imagick->getImageWidth(), $imagick->getImageHeight()]);
     }
 
     /**
      * The placeholder sits under the real variant while it loads, so it needs the same colours: p3.jpg stores
-     * rgb(100,199,80) with a Display P3 profile, rgb(46,202,57) in sRGB (tolerance for the q30 JPEG).
+     * rgb(100,199,80) with a Display P3 profile, rgb(46,202,57) in sRGB.
      */
     public function testPlaceholderIsConvertedToSrgb(): void
     {
-        $generator = new BlurPlaceholderGenerator(
-            new LocalFilesystemSource(__DIR__.'/../Fixtures'),
-            new SourceSizeValidator(0),
-            new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770),
-            10,
-            30,
-        );
+        $imagick = self::decode(self::generator()->generate('p3.jpg'));
 
-        $dataUri = $generator->generate('p3.jpg');
-
-        $imagick = new \Imagick();
-        $imagick->readImageBlob((string) base64_decode(substr($dataUri, \strlen('data:image/jpeg;base64,')), true));
-
-        self::assertEqualsWithDelta([46, 202, 57], $imagick->exportImagePixels(5, 3, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 8);
+        self::assertEqualsWithDelta([46, 202, 57], $imagick->exportImagePixels(20, 15, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 6);
     }
 
     public function testPlaceholderOfACameraJpegInAdobeRgbModeIsConverted(): void
     {
-        $generator = new BlurPlaceholderGenerator(
-            new LocalFilesystemSource(__DIR__.'/../Fixtures'),
-            new SourceSizeValidator(0),
-            new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770),
-            10,
-            30,
-        );
+        $imagick = self::decode(self::generator()->generate('adobergb-r03.jpg'));
 
-        $dataUri = $generator->generate('adobergb-r03.jpg');
+        self::assertEqualsWithDelta([0, 200, 67], $imagick->exportImagePixels(20, 15, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 6);
+    }
 
-        $imagick = new \Imagick();
-        $imagick->readImageBlob((string) base64_decode(substr($dataUri, \strlen('data:image/jpeg;base64,')), true));
+    /**
+     * Subsampled chroma stretched ~25× shows as colour blocks; ImageMagick subsamples below q90 on its own.
+     */
+    public function testJpegIsWrittenWithoutChromaSubsampling(): void
+    {
+        $imagick = self::decode(self::generator(quality: 60)->generate('test.jpg'));
 
-        self::assertEqualsWithDelta([0, 200, 67], $imagick->exportImagePixels(5, 3, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 8);
+        self::assertSame('1x1,1x1,1x1', $imagick->identifyFormat('%[jpeg:sampling-factor]'));
+    }
+
+    /**
+     * Without "edge" the blur pulls black in from outside the image: the border of a flat image would darken.
+     */
+    public function testBordersKeepTheColourOfTheImage(): void
+    {
+        $imagick = self::decode(self::generator()->generate('test.jpg')); // flat red 100x75
+
+        self::assertEqualsWithDelta([254, 0, 0], $imagick->exportImagePixels(0, 0, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 6);
+        self::assertEqualsWithDelta([254, 0, 0], $imagick->exportImagePixels(39, 31, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 6);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function transparencyProvider(): iterable
+    {
+        yield 'one transparent pixel in a corner' => ['transparent-pixel.png', false];
+        yield 'GIF with a transparent palette colour' => ['transparent.gif', false];
+        yield 'RGBA PNG without a transparent pixel' => ['opaque-rgba.png', true];
+        yield 'JPEG' => ['test.jpg', true];
+    }
+
+    /**
+     * A placeholder under a transparent image would show through for good: decided on the fully decoded source.
+     */
+    #[DataProvider('transparencyProvider')]
+    public function testTransparentSourceGetsNoPlaceholder(string $src, bool $expected): void
+    {
+        self::assertSame($expected, null !== self::generator()->generate($src));
+    }
+
+    public function testBlurTransparentGivesTransparentSourcesAPlaceholder(): void
+    {
+        $imagick = self::decode(self::generator(transparent: true)->generate('transparent-pixel.png'));
+
+        self::assertSame([40, 32], [$imagick->getImageWidth(), $imagick->getImageHeight()]);
+    }
+
+    /**
+     * JPEG has no alpha: without flattening onto white, transparent pixels come out in whatever colour they hold —
+     * black for a fully transparent PNG — under a product photo.
+     */
+    public function testBlurTransparentFlattensOntoWhite(): void
+    {
+        $dir = sys_get_temp_dir().'/id_sign_image_blur_clear_'.uniqid();
+        mkdir($dir);
+        $clear = new \Imagick();
+        $clear->newImage(40, 30, new \ImagickPixel('rgba(0,0,0,0)'));
+        $clear->setImageFormat('png32');
+        $clear->writeImage($dir.'/clear.png');
+
+        try {
+            $imagick = self::decode(self::generator(transparent: true, dir: $dir)->generate('clear.png'));
+        } finally {
+            unlink($dir.'/clear.png');
+            rmdir($dir);
+        }
+
+        self::assertEqualsWithDelta([255, 255, 255], $imagick->exportImagePixels(20, 15, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 4);
+    }
+
+    public function testCacheKeyCarriesVersionSettingsAndTheTransparentSwitch(): void
+    {
+        self::assertSame('v1-10-90', self::generator()->getCacheKey());
+        self::assertSame('v1-16-80-t', self::generator(16, 80, true)->getCacheKey());
     }
 
     /**
      * @return iterable<string, array{string}>
      */
-    public static function invalidBlurTxtProvider(): iterable
+    public static function brokenHeaderProvider(): iterable
     {
-        yield 'empty' => [''];
-        yield 'truncated mid-body' => ['data:image/jpeg;base64,/9j/4AAQSk'];
-        yield 'not a data URI' => ['<html>'];
-        // Passed the 0.5 check (prefix data:image/) but would throw in Placeholder::fromDataUri() on every render.
-        yield 'type outside the list' => ['data:image/bmp;base64,Qk0='];
-        yield 'quote in the body' => ['data:image/jpeg;base64,/9j/");x:url("'];
+        yield 'text with a .png extension' => ['not-an-image.png'];
+        yield 'JPEG cut before its scan data' => ['truncated.jpg'];
     }
 
-    #[DataProvider('invalidBlurTxtProvider')]
-    public function testInvalidBlurTxtIsTreatedAsMissAndRewritten(string $content): void
+    /**
+     * Cheap to retry: the cache keeps it in memory only, a fixed file gets a placeholder without a purge.
+     */
+    #[DataProvider('brokenHeaderProvider')]
+    public function testBrokenHeaderIsATemporaryFailure(string $src): void
     {
-        mkdir($this->cacheDir.'/rotated.jpg', 0o775, true);
-        file_put_contents($this->cacheDir.'/rotated.jpg/blur.txt', $content);
-        $generator = new BlurPlaceholderGenerator(
-            new LocalFilesystemSource(__DIR__.'/../Fixtures'),
-            new SourceSizeValidator(0),
-            new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770),
-            10,
-            30,
-        );
+        $this->expectException(UnreadableSourceException::class);
+        $this->expectExceptionMessage(\sprintf('The source image "%s" cannot be read', $src));
 
-        $dataUri = $generator->generate('rotated.jpg');
-
-        self::assertStringStartsWith('data:image/jpeg;base64,', $dataUri);
-        self::assertSame($dataUri, file_get_contents($this->cacheDir.'/rotated.jpg/blur.txt'));
+        self::generator()->generate($src);
     }
 
-    public function testSourceAbovePixelLimitYieldsEmptyPlaceholderWithoutCacheWrite(): void
+    /**
+     * Header fine, body broken: expensive to retry, so "no placeholder" is the answer (cached as "none") and a warning.
+     */
+    public function testBrokenBodyGivesNoPlaceholderAndAWarning(): void
     {
-        $generator = new BlurPlaceholderGenerator(
-            new LocalFilesystemSource(__DIR__.'/../Fixtures'),
-            new SourceSizeValidator(0, 1_000), // rotated.jpg is 40x30 = 1 200 pixels
-            new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770),
-            10,
-            30,
-        );
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{mixed, string, array<mixed>}> */
+            public array $records = [];
 
-        self::assertSame('', $generator->generate('rotated.jpg'));
-        self::assertDirectoryDoesNotExist($this->cacheDir.'/rotated.jpg');
-    }
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = [$level, (string) $message, $context];
+            }
+        };
 
-    public function testMissingSourceYieldsEmptyPlaceholderWithoutCacheWrite(): void
-    {
-        $generator = new BlurPlaceholderGenerator(
-            new LocalFilesystemSource(__DIR__.'/../Fixtures'),
-            new SourceSizeValidator(0),
-            new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770),
-            10,
-            30,
-        );
-
-        self::assertSame('', $generator->generate('missing.jpg'));
-        self::assertDirectoryDoesNotExist($this->cacheDir.'/missing.jpg');
+        self::assertNull(self::generator(logger: $logger)->generate('truncated.png'));
+        self::assertCount(1, $logger->records);
+        self::assertSame('warning', $logger->records[0][0]);
+        self::assertSame('truncated.png', $logger->records[0][2]['src']);
     }
 }

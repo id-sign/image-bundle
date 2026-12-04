@@ -31,7 +31,9 @@ class ImageAttributesTest extends TestCase
         self::assertSame(
             '{"src":"/_image/a.jpg/0123456789abcdef_640_auto_none_80.jpeg","width":640,"height":480,"sizes":"100vw",'
             .'"sources":[{"type":"image/webp","srcset":"/_image/a.jpg/fedcba9876543210_640_auto_none_80.webp 640w"}],'
-            .'"placeholder":"'.self::DATA_URI.'","attributes":{"data-blur-placeholder":""}}',
+            .'"placeholder":"'.self::DATA_URI.'","placeholderStyle":{"background-image":"url(\\"'.self::DATA_URI.'\\")",'
+            .'"background-size":"cover","background-position":"center","background-repeat":"no-repeat",'
+            .'"background-clip":"content-box","background-origin":"content-box"},"attributes":{"data-blur-placeholder":""}}',
             $json,
         );
     }

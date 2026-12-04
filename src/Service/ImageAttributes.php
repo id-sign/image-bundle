@@ -22,6 +22,18 @@ final class ImageAttributes implements \JsonSerializable
     private const RENDERED_ATTRIBUTES = ['src', 'width', 'height', 'sizes', 'srcset', 'style', 'onload'];
 
     /**
+     * The background under the image, besides background-image. content-box: the default border-box would draw the
+     * placeholder under padding and border too.
+     */
+    private const PLACEHOLDER_STYLE = [
+        'background-size' => 'cover',
+        'background-position' => 'center',
+        'background-repeat' => 'no-repeat',
+        'background-clip' => 'content-box',
+        'background-origin' => 'content-box',
+    ];
+
+    /**
      * @param string                                    $src        URL of the <img> (the fallback format, or the SVG)
      * @param int                                       $width      <img width>, the intrinsic width of the largest candidate
      * @param int|null                                  $height     <img height>; null when unknown
@@ -60,6 +72,35 @@ final class ImageAttributes implements \JsonSerializable
         return null !== $this->placeholder ? [...$this->attributes, self::PLACEHOLDER_ATTRIBUTE => ''] : $this->attributes;
     }
 
+    /**
+     * The CSS of the placeholder as property => value, background-image first; empty without a placeholder. Client
+     * code sets each with el.style.setProperty() — one value per property, nothing in it can add a declaration.
+     *
+     * @return array<string, string>
+     */
+    public function getPlaceholderStyle(): array
+    {
+        if (null === $this->placeholder) {
+            return [];
+        }
+
+        // The data URI is [A-Za-z0-9+/=] after a type from a fixed list (Placeholder): it cannot leave url("…").
+        return ['background-image' => 'url("'.$this->placeholder->getDataUri().'")', ...self::PLACEHOLDER_STYLE];
+    }
+
+    /**
+     * getPlaceholderStyle() as declarations for a style attribute, each ending with ";"; empty without a placeholder.
+     */
+    public function getPlaceholderCss(): string
+    {
+        $css = '';
+        foreach ($this->getPlaceholderStyle() as $property => $value) {
+            $css .= $property.':'.$value.';';
+        }
+
+        return $css;
+    }
+
     public function withSizes(?string $sizes): self
     {
         return new self($this->src, $this->width, $this->height, $sizes, $this->sources, $this->placeholder, $this->attributes);
@@ -91,10 +132,10 @@ final class ImageAttributes implements \JsonSerializable
     }
 
     /**
-     * placeholder is the data URI (set it through el.style.backgroundImage = `url("${placeholder}")`, not by
+     * placeholder is the data URI, placeholderStyle the CSS to set on <img> with el.style.setProperty() (never by
      * concatenating style text); attributes includes PLACEHOLDER_ATTRIBUTE when there is one.
      *
-     * @return array{src: string, width: int, height: int|null, sizes: string|null, sources: list<array{type: string, srcset: string}>, placeholder: string|null, attributes: object}
+     * @return array{src: string, width: int, height: int|null, sizes: string|null, sources: list<array{type: string, srcset: string}>, placeholder: string|null, placeholderStyle: object, attributes: object}
      */
     public function jsonSerialize(): array
     {
@@ -105,6 +146,7 @@ final class ImageAttributes implements \JsonSerializable
             'sizes' => $this->sizes,
             'sources' => $this->sources,
             'placeholder' => $this->placeholder?->getDataUri(),
+            'placeholderStyle' => (object) $this->getPlaceholderStyle(),
             'attributes' => (object) $this->getImgAttributes(),
         ];
     }

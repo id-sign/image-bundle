@@ -8,6 +8,7 @@ use IdSign\ImageBundle\DependencyInjection\IdSignImageExtension;
 use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
 use IdSign\ImageBundle\Service\ImagickProcessor;
+use IdSign\ImageBundle\Service\PlaceholderCache;
 use IdSign\ImageBundle\Service\QualityResolver;
 use IdSign\ImageBundle\Source\ImageSourceInterface;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
@@ -241,7 +242,7 @@ class IdSignImageExtensionTest extends TestCase
     {
         yield 'default_quality' => [['default_quality' => '%env(int:QUALITY)%']];
         yield 'format_quality' => [['format_quality' => ['avif' => '%env(int:QUALITY)%']]];
-        yield 'blur' => [['blur' => ['size' => '%env(int:SIZE)%', 'quality' => '%env(int:QUALITY)%']]];
+        yield 'blur' => [['blur' => ['size' => '%env(int:SIZE)%', 'quality' => '%env(int:QUALITY)%', 'transparent' => '%env(bool:TRANSPARENT)%']]];
         yield 'max_width' => [['max_width' => '%env(int:SIZE)%']];
         yield 'device_sizes' => [['device_sizes' => ['%env(int:SIZE)%', 640]]];
         yield 'source path' => [['sources' => ['reference' => '%env(DIR)%']]];
@@ -281,7 +282,7 @@ class IdSignImageExtensionTest extends TestCase
         $container = new ContainerBuilder();
         $container->setParameter('kernel.project_dir', $this->projectDir);
         $container->setParameter('kernel.secret', 'test-secret');
-        foreach (['QUALITY' => '75', 'SIZE' => '20', 'DIR' => '/srv/images', 'WATERMARK' => 'copyright', 'MODE' => (string) 0o770, 'PREFIX' => '/img'] as $name => $value) {
+        foreach (['QUALITY' => '75', 'SIZE' => '20', 'DIR' => '/srv/images', 'WATERMARK' => 'copyright', 'MODE' => (string) 0o770, 'PREFIX' => '/img', 'TRANSPARENT' => 'true'] as $name => $value) {
             $container->setParameter('env('.$name.')', $value);
         }
         $container->register(RequestStack::class);
@@ -572,7 +573,7 @@ class IdSignImageExtensionTest extends TestCase
     {
         $container = $this->load([]);
 
-        foreach ([ImagickProcessor::class, BlurPlaceholderGenerator::class, ImageMetadataReader::class] as $id) {
+        foreach ([ImagickProcessor::class, BlurPlaceholderGenerator::class, PlaceholderCache::class, ImageMetadataReader::class] as $id) {
             self::assertSame([['channel' => 'id_sign_image']], $container->getDefinition($id)->getTag('monolog.logger'), $id);
         }
     }
