@@ -292,7 +292,16 @@ that against DPR and picks the smallest srcset candidate ≥ the target. Without
 wasted bandwidth: `sizes="100vw"` makes every browser download the candidate for the full viewport width regardless of
 actual render size.
 
-Set `sizes` to match the real CSS layout. Common patterns:
+**Give every image that does not span the full viewport a `sizes` matching the real CSS layout — lazy images too.**
+The `auto` default below is a safety net for a forgotten `sizes`, not a replacement for it:
+
+- Safari does not support `sizes="auto"` and downloads the candidate for the full viewport width.
+- `auto` never applies to images loaded right away — the main image of the page (LCP) and everything in the first
+  screen — nor to images whose aspect ratio the bundle does not know.
+- The main image of the page: an explicit `sizes`, `fetchpriority="high"`, never `loading="lazy"` (it would wait for
+  layout and the lazy-loading margin).
+
+Common patterns:
 
 - **Full-bleed (edge-to-edge):** `sizes="100vw"` (the default outside the `auto` case below — only correct if the
   image truly spans the viewport).
@@ -308,7 +317,9 @@ Otherwise — and in browsers without `sizes="auto"` (Safari) — it is `100vw`.
 browsers apply it only to lazy images, and their stylesheet gives every `<img>` whose `sizes` starts with `auto` —
 lazy or not — `contain: size` with its aspect ratio taken from `width`/`height` alone, so a `height` that does not
 match the file (a hint without `fit`, `contain` with a given height) would squash or distort the image. The same holds
-for a `sizes="auto, …"` you write yourself. Without `auto`, a `height` whose ratio differs from the file's shifts the
+for a `sizes="auto, …"` you write yourself — prefer leaving `auto` to the bundle, which adds it only where it is safe;
+if you write it, then only with `loading="lazy"` and a `height` of the file's real ratio, and keep a real fallback
+after the comma (`auto, (min-width: 1024px) 33vw, 100vw`) for Safari. Without `auto`, a `height` whose ratio differs from the file's shifts the
 layout (CLS) once the image loads; with `auto` the image is distorted instead. (`fit="cover"` crops the file to the
 box, so its height always matches.)
 

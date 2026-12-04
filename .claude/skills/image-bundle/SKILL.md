@@ -89,19 +89,30 @@ blurry image, oversized `width` = wasted bandwidth on mobile (but srcset mitigat
 DPR and picks the smallest srcset candidate ≥ that target. Without a correct `sizes`, responsive `srcset` is wasted
 bandwidth: `sizes="100vw"` makes every browser download the full-viewport candidate regardless of actual render size.
 
-Default without `sizes`: `auto, 100vw` when `loading="lazy"` AND the file's aspect ratio is known (`fit="cover"` with a
-height, a height from `autoDimensions`, `scale-down` with a source that fits the box); otherwise `100vw`. `auto` picks
-by the laid-out width (Chrome 126+, Firefox 150+; Safari falls back to `100vw`). It needs lazy loading and a `height`
-with the file's real ratio — the UA stylesheet sizes such an `<img>` from width/height (`contain: size`), so a mere
-height hint squashes or distorts it; the same applies to a hand-written `sizes="auto, …"`. App-wide opt-out: decorate
-`ImageAttributesResolverInterface` and `withSizes('100vw')` when `$sizes` was null.
+**Rule: every `<twig:Image>` that does not span the full viewport gets an explicit `sizes` matching the real CSS
+layout — lazy images included.** Do not leave `sizes` out and rely on the bundle's `auto` default (below); it is only
+a safety net for a forgotten `sizes`:
 
-Always set `sizes` to match the real CSS layout. Common patterns:
+- Safari does not support `sizes="auto"` → it downloads the full-viewport (`100vw`) candidate.
+- `auto` never applies to eager images — the main image of the page (LCP) and everything in the first screen — nor
+  when the bundle does not know the file's aspect ratio (height only as a hint, missing source).
+- **Main image of the page (LCP):** explicit `sizes`, `fetchpriority="high"`, never `loading="lazy"`.
+
+Common patterns:
 
 - **Full-bleed (edge-to-edge):** `sizes="100vw"` (only correct if the image truly spans the viewport).
 - **Fixed max-width container with full-bleed mobile:** `sizes="(min-width: 1280px) 1280px, 100vw"`.
 - **Grid column, breakpoint-dependent:** `sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"`.
 - **Fixed pixel size regardless of viewport:** `sizes="400px"`.
+
+The default, for completeness: without `sizes` the bundle writes `auto, 100vw` when `loading="lazy"` AND the file's
+aspect ratio is known (`fit="cover"` with a height, a height from `autoDimensions`, `scale-down` with a source that
+fits the box); otherwise `100vw`. `auto` picks by the laid-out width (Chrome 126+, Firefox 150+). The UA stylesheet
+sizes every `<img>` whose `sizes` starts with `auto` from its width/height (`contain: size`), so a height that does not
+match the file squashes or distorts it. Do not write `sizes="auto, …"` by hand unless the image is `loading="lazy"`
+and has a `height` of the file's real ratio — and then keep a real fallback after the comma
+(`auto, (min-width: 1024px) 33vw, 100vw`) for Safari. App-wide opt-out of the default: decorate
+`ImageAttributesResolverInterface` and `withSizes('100vw')` when `$sizes` was null.
 
 Must align with `width`:
 
