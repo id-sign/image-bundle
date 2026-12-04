@@ -339,6 +339,11 @@ after the comma (`auto, (min-width: 1024px) 33vw, 100vw`) for Safari. Without `a
 layout (CLS) once the image loads; with `auto` the image is distorted instead. (`fit="cover"` crops the file to the
 box, so its height always matches.)
 
+The width comes from the `width` attribute in the same way: CSS that overrides it on images with `width: auto`
+(some CMS themes and older resets) leaves `auto` images at the 300×150 of `contain-intrinsic-size`. The usual
+`max-width: 100%; height: auto` (Bootstrap, Tailwind) and a CSS width such as `width: 100%` are fine. With
+`width: auto` in your stylesheet, give `sizes` or switch the default off (below).
+
 `sizes` goes on every `<source>` and on `<img>` with the same value (`auto` on a `<source>` applies only when `<img>`
 has it too). SVG gets none.
 
@@ -427,6 +432,11 @@ the inline `style`.
   read (logged as a warning; a failure after the header — a damaged body, a resource limit — is cached as `broken`
   and tried again after 10 minutes, find such sources with `grep -rlx broken --include='placeholder-*.txt'` in the
   cache directory), an SVG — and by default a source with transparent pixels, see below.
+- **First render:** a placeholder is made on the first render that shows the image and cached from then on. Making
+  one decodes the source — tens of ms for a JPEG photo, 0.3–1 s for a 12–24 MP PNG, WebP or HEIC — and a page makes
+  all its missing placeholders in that one request. A listing of dozens of large non-JPEG sources can therefore run
+  into `max_execution_time` on a cold cache (after the upgrade to 0.6, or a bulk import): open such pages once
+  before the traffic does, or raise the limit for that time.
 - **`object-fit: contain`** (or `scale-down`) in a box of another aspect ratio leaves blurred bars next to the image:
   the background fills the box. Use the placeholder with `fit="cover"` or an image whose box has its aspect ratio.
 - **CSP:** the placeholder needs `style-src 'unsafe-inline'` (inline style) and `img-src data:`. Without them the

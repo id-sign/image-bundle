@@ -26,7 +26,8 @@ class LocalFilesystemCacheStorage implements CacheStorageInterface
             return false;
         }
 
-        return (time() - filemtime($absolutePath)) < $this->ttl;
+        // @: a purge may remove the file after is_file() — false is a miss (time() - 0 exceeds any TTL)
+        return (time() - (int) @filemtime($absolutePath)) < $this->ttl;
     }
 
     public function getAbsolutePath(string $cachePath): string

@@ -34,26 +34,33 @@ final class ImageAttributes implements \JsonSerializable
     ];
 
     /**
-     * @param string                                    $src        URL of the <img> (the fallback format, or the SVG)
-     * @param int                                       $width      <img width>, the intrinsic width of the largest candidate
-     * @param int|null                                  $height     <img height>; null when unknown
-     * @param string|null                               $sizes      sizes of every <source>; null for SVG
-     * @param list<array{type: string, srcset: string}> $sources    one <source> per configured format, in priority order
-     * @param array<string, string>                     $attributes further <img> attributes: decoding="async" from the
-     *                                                              resolver, others from a decorator; attributes given
-     *                                                              on <twig:Image> override them, except class,
-     *                                                              data-controller and data-action, which
-     *                                                              ux-twig-component joins (both values)
+     * @var list<array{type: string, srcset: string}> one <source> per configured format, in priority order
+     */
+    public readonly array $sources;
+
+    /**
+     * @param string                                     $src        URL of the <img> (the fallback format, or the SVG)
+     * @param int                                        $width      <img width>, the intrinsic width of the largest candidate
+     * @param int|null                                   $height     <img height>; null when unknown
+     * @param string|null                                $sizes      sizes of every <source>; null for SVG
+     * @param array<array{type: string, srcset: string}> $sources    one <source> per configured format, in priority order;
+     *                                                               re-indexed, so a decorator may filter it (array_filter)
+     * @param array<string, string>                      $attributes further <img> attributes: decoding="async" from the
+     *                                                               resolver, others from a decorator; attributes given
+     *                                                               on <twig:Image> override them, except class,
+     *                                                               data-controller and data-action, which
+     *                                                               ux-twig-component joins (both values)
      */
     public function __construct(
         public readonly string $src,
         public readonly int $width,
         public readonly ?int $height,
         public readonly ?string $sizes,
-        public readonly array $sources,
+        array $sources,
         public readonly ?Placeholder $placeholder = null,
         public readonly array $attributes = [],
     ) {
+        $this->sources = array_values($sources);
     }
 
     public function hasPlaceholder(): bool

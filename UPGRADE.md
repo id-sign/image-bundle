@@ -79,6 +79,9 @@ good). Check what this changes for you:
   the viewport's — usually a smaller one: expect **a wave of encodes** for breakpoints not cached yet after the deploy
   (noticeable on a large site, controller mode included). Images with their own `sizes` are not affected; to keep
   `100vw` everywhere, decorate `ImageAttributesResolverInterface` (README, Picking sizes).
+- Check your CSS before the deploy: an `<img>` with `sizes="auto…"` takes its width from the `width` attribute only,
+  so a stylesheet rule `img { width: auto }` (some CMS themes and older resets) shrinks such images to 300×150.
+  `max-width: 100%; height: auto` and `width: 100%` are fine.
 - SVG images get no `sizes` (a given one is dropped; without `srcset` it meant nothing).
 
 ### Development warnings
@@ -99,9 +102,11 @@ reads source dimensions (and writes `meta.json`) for images that set a height.
   version and the settings) next to the variants; `none` in such a file means "no placeholder" (e.g. a transparent
   source), `broken` a source that failed (tried again after 10 minutes). After the deploy
   every image with `blur` gets its placeholder generated once, on the first render that shows it (a full source
-  decode per image — tens of ms for a photo, more for large PNGs). Only one worker generates a given source; pages
-  rendered meanwhile by other workers show that image without a placeholder. Deploy outside peak hours if many pages
-  use `blur`. Changing `blur.size`, `blur.quality` or `blur.transparent` later regenerates them without a purge.
+  decode per image — tens of ms for a JPEG photo, 0.3–1 s for a 12–24 MP PNG, WebP or HEIC). A page generates all
+  its missing placeholders in one request, so a listing of dozens of large non-JPEG sources can hit
+  `max_execution_time` on the first render: open such pages once right after the deploy, or raise the limit for that
+  time. Only one worker generates a given source; pages rendered meanwhile by other workers show that image without
+  a placeholder. Deploy outside peak hours if many pages use `blur`. Changing `blur.size`, `blur.quality` or `blur.transparent` later regenerates them without a purge.
 - `meta.json` may hold `{"broken":true}` for a WebP with EXIF whose full read failed after a good header; it is read
   again after 10 minutes.
 - The old `blur.txt` files are no longer read; they stay until `image:purge` or `deleteBySource()` removes them.

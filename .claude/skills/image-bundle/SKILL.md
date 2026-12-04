@@ -115,7 +115,9 @@ sizes every `<img>` whose `sizes` starts with `auto` from its width/height (`con
 match the file squashes or distorts it. Do not write `sizes="auto, …"` by hand unless the image is `loading="lazy"`
 and has a `height` of the file's real ratio — and then keep a real fallback after the comma
 (`auto, (min-width: 1024px) 33vw, 100vw`) for Safari. App-wide opt-out of the default: decorate
-`ImageAttributesResolverInterface` and `withSizes('100vw')` when `$sizes` was null.
+`ImageAttributesResolverInterface` and `withSizes('100vw')` when `$sizes` was null. The width of an `auto` image comes
+from its `width` attribute only: CSS `img { width: auto }` shrinks it to 300×150 — with such CSS give `sizes`
+(`max-width: 100%; height: auto` is fine).
 
 Must align with `width`:
 
@@ -486,11 +488,12 @@ logged as a warning; warnings go to the Monolog channel `id_sign_image` (ICC-pro
 new `image_attributes()`/`image_placeholder()` and the decoratable `ImageAttributesResolverInterface`; the blur
 placeholder is blurred on the server (no `filter`/`onload`, `data-blur-placeholder` on `<img>`), transparent sources
 lose it unless `blur.transparent` (+ own script), `blur.size` = longer side, `blur.quality` default 90, cache file
-`placeholder-{key}.txt` (old `blur.txt` stays until purge, one-off regeneration after deploy), custom placeholders via
+`placeholder-{key}.txt` (old `blur.txt` stays until purge, one-off regeneration after deploy — one request makes
+all missing placeholders of its page, so open listings of large PNG/WebP/HEIC once against `max_execution_time`), custom placeholders via
 `PlaceholderGeneratorInterface` (`BlurPlaceholderGenerator` is its final default, no longer called directly); the
 component template variables are now just `image`; `ImageComponent`'s constructor changed; `sizes` now also on `<img>`
 and defaults to `auto, 100vw` for lazy images with a known aspect ratio (encoding wave after deploy; a hand-written
-`sizes="auto…"` now applies — it needs a `height` with the file's ratio).
+`sizes="auto…"` now applies — it needs a `height` with the file's ratio, and no CSS `width: auto` on images).
 
 ## Upgrading from v0.4.0 or earlier
 
