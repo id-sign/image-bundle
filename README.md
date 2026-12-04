@@ -144,7 +144,7 @@ Output:
     <source type="image/webp"
             srcset="/_image/.../320_auto_none_80.webp 320w, /_image/.../480_auto_none_80.webp 480w, /_image/.../640_auto_none_80.webp 640w, /_image/.../750_auto_none_80.webp 750w, /_image/.../800_auto_none_80.webp 800w"
             sizes="100vw">
-    <img src="/_image/.../800_auto_none_80.jpeg" width="800" height="600" alt="A photo" decoding="async"/>
+    <img src="/_image/.../800_auto_none_80.jpeg" width="800" height="600" sizes="100vw" alt="A photo" decoding="async"/>
 </picture>
 ```
 
@@ -289,17 +289,55 @@ below.
 
 The `sizes` attribute tells the browser how wide the image will render at each viewport size. The browser multiplies
 that against DPR and picks the smallest srcset candidate ≥ the target. Without a correct `sizes`, responsive srcset is
-wasted bandwidth: the bundle default `sizes="100vw"` makes every browser download the largest candidate regardless of
+wasted bandwidth: `sizes="100vw"` makes every browser download the candidate for the full viewport width regardless of
 actual render size.
 
 Set `sizes` to match the real CSS layout. Common patterns:
 
-- **Full-bleed (edge-to-edge):** `sizes="100vw"` (bundle default — only correct if the image truly spans the viewport).
+- **Full-bleed (edge-to-edge):** `sizes="100vw"` (the default outside the `auto` case below — only correct if the
+  image truly spans the viewport).
 - **Fixed max-width container with full-bleed mobile:** `sizes="(min-width: 1280px) 1280px, 100vw"`.
 - **Grid column, breakpoint-dependent:** `sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"`.
 - **Fixed pixel size:** `sizes="400px"`.
 
-Pass `sizes` as any other attribute — it propagates to every `<source>` and `<img>`:
+**Default:** without `sizes`, the bundle writes `sizes="auto, 100vw"` when the image is `loading="lazy"` and the bundle
+knows the real aspect ratio of the file — `fit="cover"` with a height, a height computed from the source
+(`autoDimensions`, also with `contain`/`scale-down`), or `scale-down` with a source that fits the box. The browser then
+picks the candidate by the width the image is laid out at (a 400 px column on a 1280 px screen gets 480w, not 1280w).
+Otherwise — and in browsers without `sizes="auto"` (Safari) — it is `100vw`. `auto` needs exactly those conditions:
+browsers apply it only to lazy images, and their stylesheet gives every `<img>` whose `sizes` starts with `auto` —
+lazy or not — `contain: size` with its aspect ratio taken from `width`/`height` alone, so a `height` that does not
+match the file (a hint without `fit`, `contain` with a given height) would squash or distort the image. The same holds
+for a `sizes="auto, …"` you write yourself. Without `auto`, a `height` whose ratio differs from the file's shifts the
+layout (CLS) once the image loads; with `auto` the image is distorted instead. (`fit="cover"` crops the file to the
+box, so its height always matches.)
+
+`sizes` goes on every `<source>` and on `<img>` with the same value (`auto` on a `<source>` applies only when `<img>`
+has it too). SVG gets none.
+
+To keep `100vw` everywhere — e.g. should a browser bug in `sizes="auto"` show up — decorate the resolver; it changes
+the component and `image_attributes()` alike:
+
+```php
+#[AsDecorator(ImageAttributesResolverInterface::class)]
+final class NoAutoSizes implements ImageAttributesResolverInterface
+{
+    public function __construct(#[AutowireDecorated] private readonly ImageAttributesResolverInterface $inner)
+    {
+    }
+
+    public function resolve(string $src, int $width, ?int $height = null, ?string $fit = null, int|array|null $quality = null,
+        string|false|null $watermark = null, ?bool $lossless = null, ?bool $autoDimensions = null, ?bool $blur = null,
+        ?string $sizes = null, ?string $loading = null): ImageAttributes
+    {
+        $attributes = $this->inner->resolve($src, $width, $height, $fit, $quality, $watermark, $lossless, $autoDimensions, $blur, $sizes, $loading);
+
+        return null === $sizes && 'auto, 100vw' === $attributes->sizes ? $attributes->withSizes('100vw') : $attributes;
+    }
+}
+```
+
+Pass `sizes` as any other attribute:
 
 ```twig
 <twig:Image src="uploads/hero.jpg" width="1920" sizes="(min-width: 1280px) 1280px, 100vw" alt="Hero" class="w-full h-auto" />
@@ -1139,7 +1177,7 @@ Keep `width` and `height` on the inserted `<img>`; a `sizes` of `auto, …` work
         <template x-for="source in image.sources">
             <source :type="source.type" :srcset="source.srcset" :sizes="image.sizes">
         </template>
-        <img :src="image.src" :width="image.width" :height="image.height" alt="" loading="lazy"
+        <img :src="image.src" :width="image.width" :height="image.height" :sizes="image.sizes" alt="" loading="lazy"
              x-init="
                  Object.entries(image.attributes).forEach(([name, value]) => $el.setAttribute(name, value));
                  Object.entries(image.placeholderStyle).forEach(([property, value]) => $el.style.setProperty(property, value));

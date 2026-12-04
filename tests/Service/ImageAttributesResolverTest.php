@@ -140,6 +140,15 @@ class ImageAttributesResolverTest extends TestCase
         );
     }
 
+    /**
+     * The JSON path gets the same rule as the component (ImageComponentSizesTest covers the combinations).
+     */
+    public function testLazyImageWithKnownRatioDefaultsToAuto(): void
+    {
+        self::assertSame('auto, 100vw', $this->resolver()->resolve('test.jpg', 640, autoDimensions: true, loading: 'lazy')->sizes);
+        self::assertSame('100vw', $this->resolver()->resolve('test.jpg', 640, autoDimensions: true)->sizes);
+    }
+
     public function testSizesDefaultsTo100vw(): void
     {
         self::assertSame('100vw', $this->resolver()->resolve('test.jpg', 640)->sizes);

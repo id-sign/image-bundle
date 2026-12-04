@@ -33,6 +33,20 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
     ) {
     }
 
+    /**
+     * "auto, 100vw" lets a lazy image pick its candidate by its laid-out width instead of the viewport's (a 400 px
+     * column on a 1280 px screen: 480w instead of 1280w). Only when it is safe: browsers apply sizes="auto" only to
+     * loading="lazy" images, and their UA rule `img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size;
+     * contain-intrinsic-size: 300px 150px }` takes the aspect ratio from width/height alone — a height that is only a
+     * hint (no fit; contain or a larger scale-down source with a given height) would squash or distort the image.
+     * Browsers without sizes="auto" (Safari) use the 100vw after the comma.
+     */
+    private static function defaultSizes(?string $loading, bool $ratioKnown): string
+    {
+        // loading is an enumerated attribute: ASCII case-insensitive, no trimming.
+        return $ratioKnown && null !== $loading && 0 === strcasecmp($loading, 'lazy') ? 'auto, 100vw' : '100vw';
+    }
+
     public function resolve(
         string $src,
         int $width,
@@ -62,9 +76,14 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
         };
         $resolvedLossless = $lossless ?? $this->globalLossless;
 
+        // Whether width × height on <img> has the aspect ratio of the file — set where it becomes known, not derived from
+        // fit and height later: sizes="auto" sizes the image by it (see sizes() below).
+        $ratioKnown = false;
+
         $resolvedHeight = $height;
         if (null === $height && ($autoDimensions ?? $this->globalAutoDimensions)) {
             $resolvedHeight = $this->metadataReader->calculateHeight($src, $width);
+            $ratioKnown = null !== $resolvedHeight; // the source ratio; contain/scale-down keep it
         }
 
         if ('scale-down' === $fit) {
@@ -73,7 +92,12 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
             if (null !== $sourceDimensions) {
                 $width = $sourceDimensions['width'];
                 $resolvedHeight = $sourceDimensions['height'];
+                $ratioKnown = true; // the file is the source size
             }
+        }
+
+        if ('cover' === $fit && null !== $resolvedHeight) {
+            $ratioKnown = true; // cropped to the box exactly
         }
 
         // height without fit is a layout hint only, see "Height semantics" in CLAUDE.md
@@ -101,7 +125,7 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
             $this->routePrefix.'/'.CachePathResolver::encodeForUrl($fallbackPath),
             $width,
             $resolvedHeight,
-            $sizes ?? '100vw',
+            $sizes ?? self::defaultSizes($loading, $ratioKnown),
             $sources,
             $placeholder,
             self::DEFAULT_ATTRIBUTES,
