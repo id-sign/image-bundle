@@ -318,7 +318,9 @@ signature, and with `fit="cover"` a mistyped `height="60000"` would scale the so
 Overrides the global `auto_dimensions` config for this specific component instance. When `true`, height is
 auto-calculated from the source aspect ratio (if `height` is not provided). When `false`, auto-calculation is disabled
 even if the global config is enabled. When omitted (`null`), the global config value is used. When the source image does
-not exist, no `height` is rendered and the page still renders — the image itself returns 404.
+not exist, no `height` is rendered and the page still renders — the image itself returns 404. A source whose header
+cannot be read (a broken upload) renders the same way and is logged as a warning (see [Logging](#logging)); its image
+URL answers 500.
 
 ### `fit`
 
@@ -775,7 +777,9 @@ class Product
 
 The bundle's `max_source_bytes`, `max_source_pixels` and `max_width` are runtime safety nets, not replacements for
 proper upload validation: a source above one of the first two answers `413` and nothing is cached — the wrong moment to
-learn that an upload was too large.
+learn that an upload was too large. Likewise a broken file (text saved as `.png`, a JPEG cut off before its image data):
+with `autoDimensions` or `fit="scale-down"` the page renders it without `height` and logs a warning on every render
+that shows it — on purpose, a broken upload has to show up in the log — and its image URL answers 500.
 
 ## Image sources
 
@@ -988,6 +992,28 @@ check the result in the Facebook Sharing Debugger and the LinkedIn Post Inspecto
 | `watermark`      | string\|false | no       | Profile name, `false` to disable, omit for global default         |
 | `autoDimensions` | bool          | no       | Auto-calculate height from aspect ratio (overrides global config) |
 | `lossless`       | bool          | no       | Lossless encoding for WebP/AVIF output (overrides global config)  |
+
+## Logging
+
+The bundle logs warnings — a source that cannot be read, an ICC profile that cannot be converted to sRGB — through
+PSR-3 to the Monolog channel `id_sign_image` (without MonologBundle the default `logger` service is used, if any). Route
+it like any other channel, for example into its own file and out of the main log:
+
+```yaml
+# config/packages/monolog.yaml
+monolog:
+    handlers:
+        images:
+            type: stream
+            path: '%kernel.logs_dir%/images.log'
+            level: warning
+            channels: ['id_sign_image']
+        main:
+            # ...
+            channels: ['!id_sign_image']
+```
+
+The channel needs no entry in `monolog.channels`; the bundle registers it.
 
 ## Upgrading
 

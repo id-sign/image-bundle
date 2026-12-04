@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace IdSign\ImageBundle\Tests\DependencyInjection;
 
 use IdSign\ImageBundle\DependencyInjection\IdSignImageExtension;
+use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
+use IdSign\ImageBundle\Service\ImageMetadataReader;
+use IdSign\ImageBundle\Service\ImagickProcessor;
 use IdSign\ImageBundle\Service\QualityResolver;
 use IdSign\ImageBundle\Source\ImageSourceInterface;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
@@ -559,6 +562,19 @@ class IdSignImageExtensionTest extends TestCase
 
         self::assertTrue($container->hasDefinition('id_sign_image.source.env'));
         self::assertTrue($container->hasDefinition('id_sign_image.source.win'));
+    }
+
+    /**
+     * The services that log (broken sources, rejected ICC profiles) use their own Monolog channel, so an application
+     * can route or silence it; without MonologBundle the tag is ignored.
+     */
+    public function testLoggingServicesUseTheBundleChannel(): void
+    {
+        $container = $this->load([]);
+
+        foreach ([ImagickProcessor::class, BlurPlaceholderGenerator::class, ImageMetadataReader::class] as $id) {
+            self::assertSame([['channel' => 'id_sign_image']], $container->getDefinition($id)->getTag('monolog.logger'), $id);
+        }
     }
 
     public function testCompiledContainerWiresNamedSourceBehindTheInterfaceAlias(): void

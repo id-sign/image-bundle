@@ -10,6 +10,7 @@ use IdSign\ImageBundle\Service\SourceSizeValidator;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
 
 class ImageMetadataReaderTest extends TestCase
 {
@@ -164,6 +165,54 @@ class ImageMetadataReaderTest extends TestCase
 
         self::assertSame(['width' => 100, 'height' => 75], $this->reader->getDimensions('test.jpg'));
         self::assertSame('{"width":100,"height":75}', file_get_contents($this->cacheDir.'/test.jpg/meta.json'));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function brokenSourceProvider(): iterable
+    {
+        yield 'text with a .png extension' => ['not-an-image.png'];
+        yield 'JPEG cut before its scan data' => ['truncated.jpg'];
+    }
+
+    /**
+     * pingImage() throws an ImagickException on these; up to 0.5.0 it went through the component and every page
+     * showing the image with autoDimensions or scale-down answered 500.
+     */
+    #[DataProvider('brokenSourceProvider')]
+    public function testBrokenSourceBehavesLikeAMissingSourceAndIsLogged(string $src): void
+    {
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{mixed, string, array<mixed>}> */
+            public array $records = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = [$level, (string) $message, $context];
+            }
+        };
+        $reader = new ImageMetadataReader(
+            new LocalFilesystemSource(__DIR__.'/../Fixtures'),
+            new SourceSizeValidator(0),
+            new LocalFilesystemCacheStorage($this->cacheDir, 3600, null, 0o770),
+            $logger,
+        );
+
+        self::assertSame(['width' => 0, 'height' => 0], $reader->getDimensions($src));
+        self::assertNull($reader->calculateHeight($src, 800));
+        self::assertNull($reader->resolveScaleDownDimensions($src, 800, null));
+        self::assertSame([], array_diff((array) scandir($this->cacheDir), ['.', '..']), 'nothing is cached on disk');
+
+        self::assertCount(1, $logger->records, 'logged once per request (in-memory cache)');
+        [$level, , $context] = $logger->records[0];
+        self::assertSame('warning', $level);
+        self::assertSame($src, $context['src']);
+        self::assertInstanceOf(\ImagickException::class, $context['exception']);
+
+        $reader->reset();
+        $reader->getDimensions($src);
+        self::assertCount(2, $logger->records, 'not cached across requests, so a fixed file is picked up');
     }
 
     public function testSourceAbovePixelLimitBehavesLikeAMissingSource(): void

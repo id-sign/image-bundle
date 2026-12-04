@@ -4,6 +4,24 @@ What an application has to check or change when it upgrades `id-sign/image-bundl
 section covers an upgrade from the named version or an earlier one — read every section between your version and the
 one you upgrade to.
 
+## From v0.5.0 or earlier
+
+### Bug fixes
+
+A source whose header ImageMagick cannot read — a text file or an HTML error page saved with an image extension, a
+JPEG cut off before its image data — threw an `ImagickException` out of `ImageMetadataReader`. With `autoDimensions`
+(or `auto_dimensions: true`) or `fit="scale-down"`, every page showing such an image answered 500. It now renders like
+a missing source: no `height`, nothing written to `meta.json` (a replaced file is picked up without
+`deleteBySource()`), and a warning in the log on every render that shows it. The image URL still fails in the
+controller (500).
+
+### Logging
+
+The bundle's services log to their own Monolog channel, `id_sign_image` (tag `monolog.logger`; ignored without
+MonologBundle). The warnings about ICC profiles that cannot be converted used to go to the default `app` channel: a
+handler that lists channels explicitly (`channels: ['app']`) no longer receives them — add `id_sign_image` there, or
+route the channel on its own (README, Logging).
+
 ## From v0.4.0 or earlier
 
 ### Security
