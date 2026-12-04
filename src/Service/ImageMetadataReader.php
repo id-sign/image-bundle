@@ -258,7 +258,8 @@ class ImageMetadataReader implements ResetInterface
 
     private static function hasWebpExifFlag(string $path): bool
     {
-        $header = (string) file_get_contents($path, false, null, 0, 21);
+        // @: the source may be replaced or removed after the ping — false reads as "no EXIF flag"
+        $header = (string) @file_get_contents($path, false, null, 0, 21);
 
         return 21 === \strlen($header) && 'VP8X' === substr($header, 12, 4) && 0 !== (\ord($header[20]) & 0x08);
     }

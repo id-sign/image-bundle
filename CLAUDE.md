@@ -307,7 +307,7 @@ configured file permissions (needed because `tempnam()` creates files with `0600
 
 - **`public` (default):** Cache path matches URL path. Web server serves files directly via `try_files`. PHP only called
   on first request per variant. TTL config has no effect.
-- **`controller`:** Every request goes through PHP. Enables TTL-based invalidation — `has()` checks `filemtime()`
+- **`controller`:** Every request goes through PHP. Enables TTL-based invalidation — `has()` checks `@filemtime()` (a purge may remove the file after `is_file()`: a miss)
   against configured TTL. `ttl: 0` makes every variant stale at once, so each request re-encodes: kept on purpose for
   debugging watermark/processing changes (they do not change the URL); the response stays `immutable`, so it only
   reaches a browser with its cache disabled. Negative values fail the build. Use for access-controlled images — with
@@ -505,7 +505,9 @@ watermark profiles = different cached files.
 the component, `image_attributes()` and PHP callers (JSON APIs) all go through the interface, which is a service
 alias like `ImageSourceInterface`, so an application decorates it to change the output of all of them at once. It
 returns `ImageAttributes`, an immutable value object (`src`, `width`, `height`, `sizes`, `sources`, `placeholder`,
-`attributes`, withers `withSizes()`/`withPlaceholder()`/`withAttribute()`, `JsonSerializable`). Interface and value
+`attributes`, withers `withSizes()`/`withPlaceholder()`/`withAttribute()`, `JsonSerializable`). `sources` is
+re-indexed in the constructor (`array_values()`): a decorator that drops a format with `array_filter()` would
+otherwise turn the JSON `sources` into an object and leave `sources[0]` (read by `ImageUsageChecker`) undefined. Interface and value
 object are public API from 0.6: breaking changes only with a minor version and an UPGRADE entry; the value object may
 gain fields.
 
@@ -588,7 +590,11 @@ SVG (no sources, no `sizes`, no placeholder) instead of signing URLs the SVG bra
 - `fit="scale-down"` on a raster source (with or without `autoDimensions`): reads image metadata via
   `ImageMetadataReader::resolveScaleDownDimensions()` (same costs as above, including the WebP-with-EXIF full decode)
 - `blur` enabled: reads the placeholder via `PlaceholderCache` (cache hit: ~5-10 μs file read; cache miss: a ping plus
-  the default generator's full decode of a non-JPEG source and the transparency check — tens of ms for a photo)
+  the default generator's full decode of a non-JPEG source and the transparency check — tens of ms for a photo,
+  0.3–1 s for a 12–24 MP PNG/WebP/HEIC). One request makes every missing placeholder of its page, so a cold cache
+  (the 0.6 key change, a bulk import) can push a listing of large non-JPEG sources past `max_execution_time`. A
+  per-request generation budget was considered in the fifth 0.6 review and declined: the timeout is the application's
+  setting, the cold cache a one-off — README and UPGRADE say to open such pages once after the deploy
 - With warm cache, 50 images on a page ≈ 250-500 μs total I/O overhead
 - Missing or oversized source: on a `meta.json`/`placeholder-{key}.txt` cache miss `ImageMetadataReader` and
   `PlaceholderCache` call `ImageSourceInterface::exists()` first
@@ -675,7 +681,10 @@ times). Not a lock on the source itself (found in the 0.6 reviews): on Windows `
 a controller encoding a variant of that source, could not read it; `stream_is_local()` cannot tell a CIFS mount. A
 lock that cannot be taken (`fopen()`/`flock()` failing without "would block") generates unlocked. A path the cache
 refuses (a custom source with laxer path rules) counts as "cannot be cached": no generator, a warning; a write that
-throws `InvalidArgumentException` is handled like a failed one (also in `ImageMetadataReader`). After the lock the cache is
+throws `InvalidArgumentException` is handled like a failed one (also in `ImageMetadataReader`). The absolute source path is resolved
+once in `get()` for the lock and the limits (the generator resolves it again — it gets only `src`), and the lock name
+assumes `getAbsolutePath()` returns the same path for a source every time: a custom source copying to a fresh temp
+file per call gets no mutual exclusion, generation still works. After the lock the cache is
 read again (another worker may just have written it). The key (`getCacheKey()`, 1-64 of `[A-Za-z0-9._-]`, else `LogicException`)
 holds the version and the settings (`v1-10-90`, `-t` with `blur.transparent`), so changing them needs no purge — the
 old `blur.txt` kept stale placeholders until a purge. A source written non-atomically can be cached half-empty
@@ -795,7 +804,9 @@ conditions: browsers apply `sizes="auto"` only to lazy images, and the UA rule `
 1280w with `100vw`. No config switch: per image `sizes` turns it off, app-wide a decorator of the resolver (README) —
 a config key is reserved for behaviour that needs the application's cooperation outside PHP (`blur.transparent`). The
 rule uses only what `resolve()` already has; no extra metadata read. One-off cost: after the deploy browsers request
-smaller breakpoints that are not cached yet — a wave of encodes.
+smaller breakpoints that are not cached yet — a wave of encodes. The width of an `auto` image comes from the `width`
+attribute only: CSS `img { width: auto }` (some CMS themes) leaves it at 300×150 — documented in README and UPGRADE
+(fifth 0.6 review); the id-sign and CPForge stylesheets have no such rule.
 
 ### Controller
 

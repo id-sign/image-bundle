@@ -77,9 +77,13 @@ final class PlaceholderCache implements ResetInterface
             return $this->memo[$src] = null;
         }
 
+        // Resolved once for the lock and the limits: a custom source may do work here (the generator resolves it once
+        // more, it gets only $src). The lock assumes the same path for the same source on every call.
+        $sourcePath = $this->imageSource->getAbsolutePath($src);
+
         // One worker per source generates; the others render this page without the placeholder instead of decoding
         // the same source in parallel (all placeholders are missing at once after a deploy that changes the key).
-        $lock = $this->tryLock($src);
+        $lock = $this->tryLock($sourcePath);
         if (false === $lock) {
             return $this->memo[$src] = null;
         }
@@ -91,7 +95,7 @@ final class PlaceholderCache implements ResetInterface
                 return $this->memo[$src] = $cached;
             }
 
-            return $this->memo[$src] = $this->generate($src, $cachePath);
+            return $this->memo[$src] = $this->generate($src, $sourcePath, $cachePath);
         } finally {
             if (null !== $lock) {
                 [$handle, $path] = $lock;
@@ -107,10 +111,10 @@ final class PlaceholderCache implements ResetInterface
         $this->memo = [];
     }
 
-    private function generate(string $src, string $cachePath): ?Placeholder
+    private function generate(string $src, string $sourcePath, string $cachePath): ?Placeholder
     {
         try {
-            $this->assertSourceFits($src);
+            $this->assertSourceFits($src, $sourcePath);
         } catch (SourceTooLargeException) {
             return null;
         } catch (UnreadableSourceException $e) {
@@ -199,7 +203,9 @@ final class PlaceholderCache implements ResetInterface
      * A lock file in the system temp directory, named after the source: one per source, removed after use. Not a lock on
      * the source itself — on Windows and on SMB/CIFS mounts flock() is a mandatory lock that would keep ImageMagick (and
      * the controller encoding a variant) from reading the source. A process that opens the file just as the holder
-     * removes it may lock an orphaned inode; the worst case is one decode twice.
+     * removes it may lock an orphaned inode; the worst case is one decode twice. Named after the absolute path, so it
+     * needs ImageSourceInterface::getAbsolutePath() to return the same path for a source every time — a custom source
+     * that copies to a fresh temp file per call gets no mutual exclusion (generation still works).
      *
      * @internal public for the tests
      */
@@ -212,14 +218,9 @@ final class PlaceholderCache implements ResetInterface
      * @return array{resource, string}|false|null the held lock and its path; false when another process holds it; null
      *                                            when there is no lock to take — then generate unlocked
      */
-    private function tryLock(string $src): array|false|null
+    private function tryLock(string $sourcePath): array|false|null
     {
-        try {
-            $path = self::lockPath($this->imageSource->getAbsolutePath($src));
-        } catch (\InvalidArgumentException) {
-            return null;
-        }
-
+        $path = self::lockPath($sourcePath);
         $handle = @fopen($path, 'c');
         if (false === $handle) {
             return null;
@@ -253,9 +254,8 @@ final class PlaceholderCache implements ResetInterface
      * @throws SourceTooLargeException
      * @throws UnreadableSourceException
      */
-    private function assertSourceFits(string $src): void
+    private function assertSourceFits(string $src, string $sourcePath): void
     {
-        $sourcePath = $this->imageSource->getAbsolutePath($src);
         $this->sourceSizeValidator->assertFits($sourcePath);
 
         $imagick = new \Imagick();
