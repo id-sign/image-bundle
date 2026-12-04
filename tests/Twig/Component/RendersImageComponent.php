@@ -39,7 +39,7 @@ trait RendersImageComponent
         // The factory unpacks the "attributes" key only after postMount(); a direct attribute wins.
         $nested = $attributes['attributes'] ?? [];
         unset($attributes['attributes']);
-        $attributes = [...(\is_array($nested) ? $nested : []), ...$attributes];
+        $attributes = [...(is_iterable($nested) ? $nested : []), ...$attributes];
 
         $loader = new FilesystemLoader();
         $loader->addPath(__DIR__.'/../../../templates', 'IdSignImage');

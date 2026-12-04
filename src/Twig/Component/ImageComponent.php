@@ -13,6 +13,7 @@ use IdSign\ImageBundle\Source\SourcePath;
 use Symfony\UX\TwigComponent\Attribute\AsTwigComponent;
 use Symfony\UX\TwigComponent\Attribute\ExposeInTemplate;
 use Symfony\UX\TwigComponent\Attribute\PostMount;
+use Symfony\UX\TwigComponent\ComponentAttributes;
 
 #[AsTwigComponent('Image', template: '@IdSignImage/components/Image.html.twig')]
 class ImageComponent
@@ -157,7 +158,14 @@ class ImageComponent
             return $data[$name];
         }
 
+        // An array, or a ComponentAttributes object that a wrapper component passes on (attributes: attributes) — the
+        // factory spreads any iterable.
         $attributes = $data['attributes'] ?? null;
+        if ($attributes instanceof ComponentAttributes) {
+            $attributes = $attributes->all();
+        } elseif ($attributes instanceof \Traversable) {
+            $attributes = iterator_to_array($attributes);
+        }
 
         return \is_array($attributes) ? $attributes[$name] ?? null : null;
     }

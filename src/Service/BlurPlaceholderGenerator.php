@@ -71,7 +71,10 @@ final class BlurPlaceholderGenerator implements PlaceholderGeneratorInterface
             }
 
             ColorProfile::tagFromExif($imagick);
-            ExifOrientation::autoRotate($imagick);
+            // The EXIF rotation runs on the 10 px sample, not on the decoded source (~136 ms for a 24 MP PNG/WebP/HEIC,
+            // as in ImagickProcessor): the box below is square and opacity does not depend on rotation, so the result
+            // is the same.
+            $orientation = $imagick->getImageOrientation();
 
             // On the fully decoded source: small transparent corners average away in a 10 px sample. IsImageOpaque()
             // returns at once for an image without alpha and stops at the first transparent pixel otherwise; IM 6
@@ -86,6 +89,7 @@ final class BlurPlaceholderGenerator implements PlaceholderGeneratorInterface
 
             // The longer side: a tall screenshot or infographic would otherwise blow the bitmap (and the HTML) up.
             $imagick->thumbnailImage($this->blurSize, $this->blurSize, true);
+            ExifOrientation::applyOrientation($imagick, $orientation);
             // Cheaper on the sample than on the enlarged bitmap; thumbnailImage() keeps the ICC profile.
             ColorProfile::normalizeToSrgb($imagick, $this->logger);
 

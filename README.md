@@ -1010,6 +1010,11 @@ named sources — your implementation then receives the raw `@name/…` string.
 
 By default, all commands run in dry-run mode (showing what would be deleted). Add `--force` to actually delete files.
 
+The cache directory must be writable by the web server. If it is not, variants fail (500 for their URLs), pages
+render without placeholders (the bundle skips making a placeholder it could not cache, with a warning) and without
+cached dimensions — fix the permissions. A full disk is found only when a write fails; until then each render of a
+page with `blur` decodes its sources again.
+
 The cache directory (`cache.path`, by default the document root plus `route_prefix`) belongs to the bundle:
 `image:purge` and `CacheStorageInterface::deleteBySource()` delete everything below it, or below the given source,
 whoever wrote it. Do not put files of your own there. A request that encodes a variant at the very moment a purge

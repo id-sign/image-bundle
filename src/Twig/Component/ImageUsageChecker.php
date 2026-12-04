@@ -49,7 +49,7 @@ final class ImageUsageChecker
             $fileHeight = $this->metadataReader->calculateHeight($src, $image->width);
 
             if (null !== $fileHeight && abs($fileHeight - $image->height) > 1) {
-                $this->logger->warning('<twig:Image src="{src}"> renders height="{height}", but the image file is {width}×{fileHeight}: the layout shifts once it loads (distorted with sizes="auto"). Use the source ratio (autoDimensions), or fit="cover" to crop to the box.', $context + [
+                $this->logger->warning('<twig:Image src="{src}"> renders width="{width}" height="{height}", but the source ratio gives height {fileHeight} at that width: the layout shifts once the image loads (distorted with sizes="auto"). Use the source ratio (autoDimensions), or fit="cover" to crop to the box.', $context + [
                     'height' => $image->height,
                     'width' => $image->width,
                     'fileHeight' => $fileHeight,

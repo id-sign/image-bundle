@@ -44,6 +44,18 @@ class ImageMetadataReader implements ResetInterface
 
             try {
                 $dimensions = $this->readDimensions($src);
+            } catch (UnreadableSourceException $e) {
+                // The header read fine, the full read of a WebP with EXIF failed (a damaged body, a resource limit):
+                // expensive to repeat on every render, perhaps passing — marked broken for a while, like a
+                // placeholder (PlaceholderCache::BROKEN_RETRY_SECONDS).
+                $this->logger?->warning('The source image "{src}" cannot be read, it is rendered without dimensions: {message}', [
+                    'src' => $src,
+                    'message' => $e->getPrevious()?->getMessage() ?? $e->getMessage(),
+                    'exception' => $e,
+                ]);
+                $this->writeCache($src, $cachePath, json_encode(['broken' => true], \JSON_THROW_ON_ERROR));
+
+                return $this->cache[$src] = ['width' => 0, 'height' => 0];
             } catch (SourceTooLargeException) {
                 // Like a missing source: the page renders without height, the image URL answers 413.
                 return $this->cache[$src] = ['width' => 0, 'height' => 0];
@@ -62,23 +74,7 @@ class ImageMetadataReader implements ResetInterface
                 return $this->cache[$src] = ['width' => 0, 'height' => 0];
             }
 
-            $json = json_encode($dimensions, \JSON_THROW_ON_ERROR);
-
-            // Atomic through the storage (staged next to the target, then rename()): a concurrent reader never sees
-            // a truncated file. Deliberately without the directory lock, which the controller holds for the whole
-            // encode of a variant — a page render must not wait for that; two workers writing the same dimensions
-            // twice is harmless.
-            try {
-                $this->cacheStorage->write($cachePath, self::stage($json));
-            } catch (\RuntimeException $e) {
-                // The dimensions are known; a cache that cannot be written (permissions, a full disk, a purge racing
-                // the write) costs a ping on the next request, not the page.
-                $this->logger?->warning('The dimensions of "{src}" could not be cached: {message}', [
-                    'src' => $src,
-                    'message' => $e->getMessage(),
-                    'exception' => $e,
-                ]);
-            }
+            $this->writeCache($src, $cachePath, json_encode($dimensions, \JSON_THROW_ON_ERROR));
         }
 
         return $this->cache[$src] = $dimensions;
@@ -153,6 +149,16 @@ class ImageMetadataReader implements ResetInterface
         }
 
         $data = json_decode($content, true);
+
+        if (\is_array($data) && true === ($data['broken'] ?? null)) {
+            // Within the retry window: 0×0 without a read; after it a miss, one more attempt (overwritten). The age
+            // past PHP's stat cache, see PlaceholderCache::readCache().
+            clearstatcache(true, $path);
+            $modified = @filemtime($path);
+
+            return false !== $modified && time() - $modified < PlaceholderCache::BROKEN_RETRY_SECONDS ? ['width' => 0, 'height' => 0] : null;
+        }
+
         $width = \is_array($data) ? $data['width'] ?? null : null;
         $height = \is_array($data) ? $data['height'] ?? null : null;
 
@@ -166,12 +172,44 @@ class ImageMetadataReader implements ResetInterface
     }
 
     /**
+     * Atomic through the storage (staged next to the target, then rename()): a concurrent reader never sees a
+     * truncated file. Deliberately without the directory lock, which the controller holds for the whole encode of a
+     * variant — a page render must not wait for that; two workers writing the same dimensions twice is harmless.
+     */
+    private function writeCache(string $src, string $cachePath, string $json): void
+    {
+        $staged = null;
+        try {
+            $staged = self::stage($json);
+            $this->cacheStorage->write($cachePath, $staged);
+        } catch (\RuntimeException $e) {
+            // write() leaves the staged file behind when it fails before moving it: remove it, or one temp file per
+            // image and render piles up.
+            if (null !== $staged) {
+                @unlink($staged);
+            }
+
+            // The dimensions are known; a cache that cannot be written (permissions, a full disk, a purge racing the
+            // write) costs a ping on the next request, not the page.
+            $this->logger?->warning('The dimensions of "{src}" could not be cached: {message}', [
+                'src' => $src,
+                'message' => $e->getMessage(),
+                'exception' => $e,
+            ]);
+        }
+    }
+
+    /**
      * A temp file with $content for CacheStorageInterface::write(), which moves it into the cache.
      */
     private static function stage(string $content): string
     {
         $tmp = tempnam(sys_get_temp_dir(), 'id_sign_image_');
         if (false === $tmp || false === file_put_contents($tmp, $content)) {
+            if (false !== $tmp) {
+                @unlink($tmp);
+            }
+
             throw new \RuntimeException('Failed to stage the image metadata for the cache.');
         }
 
@@ -197,7 +235,11 @@ class ImageMetadataReader implements ResetInterface
             // ImageMagick's WebP coder returns from ping before it reads the EXIF chunk, so the orientation is lost.
             if ('WEBP' === $imagick->getImageFormat() && self::hasWebpExifFlag($sourcePath)) {
                 $imagick->clear();
-                $imagick->readImage($sourcePath.'[0]'); // first frame only, see ImagickProcessor
+                try {
+                    $imagick->readImage($sourcePath.'[0]'); // first frame only, see ImagickProcessor
+                } catch (\ImagickException $e) {
+                    throw UnreadableSourceException::forSource($src, $e); // after the header: marked broken
+                }
             }
 
             $width = $imagick->getImageWidth();
