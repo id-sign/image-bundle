@@ -32,7 +32,7 @@ final class ImageUsageChecker
      */
     public function check(string $src, ?int $height, ?string $fit, ?string $sizes, ?string $loading, ?string $fetchPriority, ImageAttributes $image): void
     {
-        if (!$this->enabled || null === $this->logger || [] === $image->sources) {
+        if (!$this->enabled || null === $this->logger || null === $image->sizes) {
             return; // SVG: no srcset, no metadata
         }
 
@@ -57,9 +57,10 @@ final class ImageUsageChecker
             }
         }
 
-        // Without sizes the browser picks by the viewport width unless the bundle could use "auto". With a single
-        // candidate (width below the smallest device_sizes entry) there is nothing to pick, so no warning.
-        if (null === $sizes && !str_starts_with((string) $image->sizes, 'auto') && substr_count($image->sources[0]['srcset'], ', ') > 0) {
+        // Without sizes the browser picks by the viewport width — unless the bundle used "auto" or a decorator set one.
+        // With a single candidate (width below the smallest device_sizes entry, or no <source> with formats: []) there
+        // is nothing to pick, so no warning.
+        if (null === $sizes && '100vw' === $image->sizes && [] !== $image->sources && substr_count($image->sources[0]['srcset'], ', ') > 0) {
             $this->logger->warning('<twig:Image src="{src}"> has no sizes: the browser downloads the candidate for the full viewport width (100vw). Set sizes to the rendered width (e.g. sizes="(min-width: 1024px) 33vw, 100vw"); sizes="auto" is added only to lazy images with a known aspect ratio.', $context);
         }
     }

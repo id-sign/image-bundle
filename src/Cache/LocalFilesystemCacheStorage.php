@@ -189,7 +189,8 @@ class LocalFilesystemCacheStorage implements CacheStorageInterface
 
     private function commitIntermediate(string $intermediate, string $absolutePath): void
     {
-        if (!rename($intermediate, $absolutePath)) {
+        // @: a purge removing the directory meanwhile is the exception below, not a warning (an ErrorException in debug)
+        if (!@rename($intermediate, $absolutePath)) {
             throw new \RuntimeException(\sprintf('Failed to move file from %s to %s', $intermediate, $absolutePath));
         }
 

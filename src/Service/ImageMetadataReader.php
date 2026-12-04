@@ -189,7 +189,7 @@ class ImageMetadataReader implements ResetInterface
     private static function stage(string $content): string
     {
         $tmp = tempnam(sys_get_temp_dir(), 'id_sign_image_');
-        if (false === $tmp || false === file_put_contents($tmp, $content)) {
+        if (false === $tmp || false === @file_put_contents($tmp, $content)) { // @: a full disk is the exception below
             if (false !== $tmp) {
                 @unlink($tmp);
             }

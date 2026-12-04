@@ -880,11 +880,12 @@ logged — the controller answers 413 for it).
 
 `ImageUsageChecker` (`@internal`, in `Twig/Component/`) runs at the end of `ImageComponent::postMount()` and logs to
 the `id_sign_image` channel (profiler) — only when `id_sign_image.debug` is true, which `IdSignImageExtension` takes from
-`kernel.debug` (false without it, e.g. a bare `ContainerBuilder`); otherwise one early return. Three checks:
+`kernel.debug` (false without it, e.g. a bare `ContainerBuilder`); otherwise one early return. SVG is recognised by
+its `null` sizes (not by empty `sources`, which `formats: []` gives a raster image too). Three checks:
 `loading="lazy"` with `fetchpriority="high"`; a given `height` the file does not get (not `cover`, dimensions not
 replaced by `scale-down`) compared with `ImageMetadataReader::calculateHeight()` at ±1 px (it rounds) — reads and
-writes `meta.json` where production would not; no `sizes` when the resolved one is not `auto` and the srcset has more
-than one candidate. Dropped after counting on the id-sign and CPForge templates (2026-12-04: 0 warnings in the
+writes `meta.json` where production would not; no `sizes` given, the resolved one exactly `100vw` (not `auto`, not
+set by a decorator) and the srcset has more than one candidate. Dropped after counting on the id-sign and CPForge templates (2026-12-04: 0 warnings in the
 frontends, one per check in the id-sign admin): a separate "`width` below the smallest `device_sizes` without
 `sizes`" — the srcset then has one candidate and `sizes` changes nothing, the same reason the `sizes` check skips
 single candidates. LCP can only be measured in the browser; the bundle adds no script to the page. The JSON path
