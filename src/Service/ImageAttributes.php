@@ -19,7 +19,7 @@ final class ImageAttributes implements \JsonSerializable
      */
     public const PLACEHOLDER_ATTRIBUTE = 'data-blur-placeholder';
 
-    private const RENDERED_ATTRIBUTES = ['src', 'width', 'height', 'sizes', 'srcset', 'style', 'onload'];
+    private const RENDERED_ATTRIBUTES = ['src', 'width', 'height', 'sizes', 'srcset', 'style'];
 
     /**
      * The background under the image, besides background-image. content-box: the default border-box would draw the
@@ -116,7 +116,7 @@ final class ImageAttributes implements \JsonSerializable
     }
 
     /**
-     * Names the component renders itself — src, width, height, sizes, srcset, style, onload — are refused: the template
+     * Names the component renders itself — src, width, height, sizes, srcset, style — are refused: the template
      * would print them twice (the browser keeps the first) while JSON clients would apply them, so the two outputs
      * would differ. Use the constructor arguments or withSizes() / withPlaceholder() for those.
      *

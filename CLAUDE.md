@@ -523,7 +523,7 @@ gain fields.
   `attributes.defaults()`, so attributes given on `<twig:Image>` win — except `class`, `data-controller` and
   `data-action`, which `ComponentAttributes::defaults()` joins. Doing it in PHP instead of a Twig `|merge` saved ~1 μs
   per image. `withAttribute()` refuses the names the template renders from their own fields (`src`, `width`,
-  `height`, `sizes`, `srcset`, `style`, `onload`): the component would print them twice (the browser keeps the first)
+  `height`, `sizes`, `srcset`, `style`): the component would print them twice (the browser keeps the first)
   while JSON clients apply them. The SVG branch renders `image.attributes`, without `data-blur-placeholder`: no
   placeholder is drawn there, a decorator's placeholder on an SVG result reaches JSON only.
 - **`sizes` and `loading`** reach the component as attributes, not props: `postMount(array $data)` receives the
@@ -606,7 +606,10 @@ recomputed on every repaint, for good, since nothing removes it.
 
 **`BlurPlaceholderGenerator`** (final, default `PlaceholderGeneratorInterface`), steps in this order:
 1. ping (a broken header throws `UnreadableSourceException`), `readImage(path[0])` with a `jpeg:size` hint of 8×
-   `blur.size` (a broken body: warning, `null`);
+   `blur.size` (a broken body — `ImagickException` code 425 `CorruptImageError` or 450 `CoderError`; a PNG cut in half
+   is 425 on IM 7.1, 450 on IM 6.9: warning, `null`; any
+   other code — a `policy.xml` resource limit is 445 "cache resources exhausted", an NFS read error — is
+   `UnreadableSourceException`, so a temporary failure never caches `none` for good);
 2. `ColorProfile::tagFromExif()`, `ExifOrientation::autoRotate()`;
 3. transparency, unless `blur.transparent`: `identifyFormat('%[opaque]')` compared case-insensitively (IM 6 "true",
    IM 7 "True"; `false` counts as transparent) on the fully decoded source — a 10 px sample averages small transparent
@@ -633,10 +636,19 @@ one cannot get it wrong: `exists()` (missing: `null` in memory, nothing written)
 `max_source_pixels` from a ping before `generate()` (above: in memory; the ping failing: `UnreadableSourceException`),
 the cache file `{src}/placeholder-{key}.txt` written through `CacheStorageInterface::write()` (atomic, no directory
 lock) and read without TTL, `none` for "no placeholder" (a transparent or broken-body source is not decoded on every
-render), content that is neither `none` nor a valid data URI deleted and regenerated. Two failures by cost:
-`UnreadableSourceException` (cheap to retry, a fixed file gets its placeholder without a purge) and
-`SourceTooLargeException` stay in memory, a warning per render for the former; `null` is cached. Other exceptions of a
-generator are bugs and reach the page. The key (`getCacheKey()`, 1-64 of `[A-Za-z0-9._-]`, else `LogicException`)
+render), content that is neither `none` nor a valid data URI deleted and regenerated, a file that cannot be read
+(`@file_get_contents()` — a purge between `is_file()` and the read) a miss. Two failures by cost:
+`UnreadableSourceException` (cheap to retry, a fixed file gets its placeholder without a purge), any `ImagickException`
+of the generator (a resource limit, an unusual profile while blurring — the placeholder is decoration, the page must
+not answer 500 for it) and `SourceTooLargeException` stay in memory, a warning per render for the first two; `null`
+is cached. Other exceptions of a generator are bugs and reach the page. A cache file that cannot be written
+(permissions, a full disk) is logged and the placeholder returned — the same in `ImageMetadataReader` for
+`meta.json`. **One generator per source:** a non-blocking `flock(LOCK_EX | LOCK_NB)` on the source file itself (no
+lock files; the source exists, checked); a worker that finds it held renders this page without the placeholder
+(memory only) instead of decoding the same source in parallel — after a deploy that changes the key, every
+placeholder is missing at once (a listing of 50 PNGs × 8 parallel requests decoded each source 8 times). A filesystem
+that gives no lock (`fopen()`/`flock()` failing without "would block") generates unlocked. After the lock the cache is
+read again (another worker may just have written it). The key (`getCacheKey()`, 1-64 of `[A-Za-z0-9._-]`, else `LogicException`)
 holds the version and the settings (`v1-10-90`, `-t` with `blur.transparent`), so changing them needs no purge — the
 old `blur.txt` kept stale placeholders until a purge. A source written non-atomically can be cached half-empty
 (JPEG/WebP read fine when cut) — the application writes sources atomically (README).

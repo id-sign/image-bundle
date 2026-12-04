@@ -190,6 +190,30 @@ class BlurPlaceholderGeneratorTest extends TestCase
     }
 
     /**
+     * A resource limit of policy.xml ("cache resources exhausted") is not a broken file: it must not be cached as "no
+     * placeholder" for good, so the generator reports it as temporary.
+     */
+    public function testResourceLimitIsATemporaryFailure(): void
+    {
+        $limits = [];
+        foreach ([\Imagick::RESOURCETYPE_AREA, \Imagick::RESOURCETYPE_MEMORY, \Imagick::RESOURCETYPE_DISK] as $type) {
+            $limits[$type] = \Imagick::getResourceLimit($type);
+            \Imagick::setResourceLimit($type, 1000);
+        }
+
+        try {
+            self::generator()->generate('detailed.jpg');
+            self::fail('The resource limit must surface as UnreadableSourceException.');
+        } catch (UnreadableSourceException $e) {
+            self::assertNotContains($e->getPrevious()?->getCode(), [425, 450]);
+        } finally {
+            foreach ($limits as $type => $limit) {
+                \Imagick::setResourceLimit($type, (int) $limit);
+            }
+        }
+    }
+
+    /**
      * Header fine, body broken: expensive to retry, so "no placeholder" is the answer (cached as "none") and a warning.
      */
     public function testBrokenBodyGivesNoPlaceholderAndAWarning(): void

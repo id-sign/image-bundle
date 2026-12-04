@@ -504,8 +504,10 @@ IdSign\ImageBundle\Service\PlaceholderGeneratorInterface:
   URLs are not possible: a placeholder fetched from elsewhere would arrive as late as the image.
 - The bundle checks around your generator: the source exists and fits `max_source_bytes` / `max_source_pixels` before
   `generate()` runs; the result (a placeholder or `null`) is cached as `placeholder-{getCacheKey()}.txt`, read without
-  TTL. Throw `UnreadableSourceException` for a source that cannot be read for now (not cached, retried on the next
-  request); any other exception reaches the page.
+  TTL; one worker per source runs the generator (others render that page without the placeholder meanwhile). Throw
+  `UnreadableSourceException` for a source that cannot be read for now; it and an `ImagickException` render the page
+  without a placeholder, log a warning and cache nothing (retried on the next request). Any other exception — a bug
+  in your generator — reaches the page.
 - Your generator decides about transparent sources itself; `blur.transparent` applies to the default one.
 - The output goes into the HTML of every page with the image — keep it to a few hundred bytes (see the table above).
 
@@ -1285,7 +1287,7 @@ data URI. A custom generator applies here too:
 template renders from nothing but the returned object, so one decorator changes `<twig:Image>`, `image_attributes()`
 and your PHP callers alike — per request, route or source. `ImageAttributes` is immutable; `withSizes()`,
 `withPlaceholder()` and `withAttribute()` return a changed copy (the `data-blur-placeholder` attribute follows the
-placeholder; names the component renders itself — `src`, `width`, `height`, `sizes`, `srcset`, `style`, `onload` —
+placeholder; names the component renders itself — `src`, `width`, `height`, `sizes`, `srcset`, `style` —
 are refused). Attributes given on `<twig:Image>` override the decorator's, except `class`, `data-controller` and
 `data-action`, which ux-twig-component joins. `image_placeholder()` reads the placeholder generator directly and does
 not pass through the decorator.

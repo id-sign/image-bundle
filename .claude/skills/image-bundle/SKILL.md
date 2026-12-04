@@ -182,8 +182,9 @@ as `background-image` in `<img style>` with `cover`/`center`/`content-box`; `<im
 - Custom placeholders: implement `PlaceholderGeneratorInterface` (`generate(string $src): ?Placeholder` returning
   `Placeholder::fromBinary($mimeType, $data)`, type from jpeg/png/webp/gif/avif/svg+xml; `getCacheKey()` — change it
   when the output changes) and point the service alias to it (or decorate). The bundle checks existence and source
-  limits before calling it and caches the result; throw `UnreadableSourceException` for "retry next request". Keep the
-  output small — it goes into every page.
+  limits before calling it, runs it in one worker per source and caches the result; `UnreadableSourceException` and
+  `ImagickException` mean "no placeholder this time, retry next request" (logged). Keep the output small — it goes
+  into every page.
 
 ## Configuration
 

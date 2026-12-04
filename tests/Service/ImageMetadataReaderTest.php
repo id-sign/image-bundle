@@ -215,6 +215,32 @@ class ImageMetadataReaderTest extends TestCase
         self::assertCount(2, $logger->records, 'not cached across requests, so a fixed file is picked up');
     }
 
+    /**
+     * Permissions, a full disk, a purge racing the write: the dimensions are known, the page keeps them.
+     */
+    public function testDimensionsAreReturnedWhenTheCacheCannotBeWritten(): void
+    {
+        $storage = $this->createStub(\IdSign\ImageBundle\Cache\CacheStorageInterface::class);
+        $storage->method('getAbsolutePath')->willReturn($this->cacheDir.'/nowhere/meta.json');
+        $storage->method('write')->willThrowException(new \RuntimeException('Failed to create directory'));
+        $reader = new ImageMetadataReader(new LocalFilesystemSource(__DIR__.'/../Fixtures'), new SourceSizeValidator(0), $storage);
+
+        self::assertSame(['width' => 100, 'height' => 75], $reader->getDimensions('test.jpg'));
+    }
+
+    public function testUnreadableMetaJsonIsAMiss(): void
+    {
+        if (0 === posix_geteuid()) {
+            self::markTestSkipped('root reads a file without read permission');
+        }
+
+        mkdir($this->cacheDir.'/test.jpg', 0o775, true);
+        file_put_contents($this->cacheDir.'/test.jpg/meta.json', '{"width":1,"height":1}');
+        chmod($this->cacheDir.'/test.jpg/meta.json', 0o000);
+
+        self::assertSame(['width' => 100, 'height' => 75], $this->reader->getDimensions('test.jpg'));
+    }
+
     public function testSourceAbovePixelLimitBehavesLikeAMissingSource(): void
     {
         $reader = new ImageMetadataReader(

@@ -57,32 +57,96 @@ final class PlaceholderCache implements ResetInterface
             return $this->memo[$src] = null;
         }
 
-        try {
-            $this->assertSourceFits($src);
-            $placeholder = $this->generator->generate($src);
-        } catch (SourceTooLargeException) {
-            return $this->memo[$src] = null;
-        } catch (UnreadableSourceException $e) {
-            // Logged on every render that shows it, on purpose: a broken upload has to show up in the log.
-            $this->logger?->warning('The source image "{src}" cannot be read, it is rendered without a placeholder: {message}', [
-                'src' => $src,
-                'message' => $e->getPrevious()?->getMessage() ?? $e->getMessage(),
-                'exception' => $e,
-            ]);
-
+        // One worker per source generates; the others render this page without the placeholder instead of decoding
+        // the same source in parallel (all placeholders are missing at once after a deploy that changes the key).
+        $lock = $this->tryLock($src);
+        if (false === $lock) {
             return $this->memo[$src] = null;
         }
 
-        // Atomic through the storage (staged next to the target, then rename()). Without the directory lock, which the
-        // controller holds for the whole encode of a variant — a page render must not wait for that.
-        $this->cacheStorage->write($cachePath, self::stage($placeholder?->getDataUri() ?? self::NONE));
+        try {
+            // Another worker may have finished while this one checked the source.
+            $cached = $this->readCache($cachePath);
+            if (false !== $cached) {
+                return $this->memo[$src] = $cached;
+            }
 
-        return $this->memo[$src] = $placeholder;
+            return $this->memo[$src] = $this->generate($src, $cachePath);
+        } finally {
+            if (null !== $lock) {
+                flock($lock, \LOCK_UN);
+                fclose($lock);
+            }
+        }
     }
 
     public function reset(): void
     {
         $this->memo = [];
+    }
+
+    private function generate(string $src, string $cachePath): ?Placeholder
+    {
+        try {
+            $this->assertSourceFits($src);
+            $placeholder = $this->generator->generate($src);
+        } catch (SourceTooLargeException) {
+            return null;
+        } catch (UnreadableSourceException|\ImagickException $e) {
+            // A placeholder is decoration: a source that cannot be read, or an ImageMagick error while making the
+            // placeholder (a resource limit, an unusual profile), renders the page without one — kept in memory only,
+            // so the next request tries again. Logged on every render that shows it, on purpose. Other exceptions of
+            // a generator are bugs and reach the page.
+            $this->logger?->warning('The source image "{src}" cannot be read, it is rendered without a placeholder: {message}', [
+                'src' => $src,
+                'message' => $e instanceof UnreadableSourceException ? ($e->getPrevious()?->getMessage() ?? $e->getMessage()) : $e->getMessage(),
+                'exception' => $e,
+            ]);
+
+            return null;
+        }
+
+        // Atomic through the storage (staged next to the target, then rename()). Without the directory lock, which the
+        // controller holds for the whole encode of a variant — a page render must not wait for that.
+        try {
+            $this->cacheStorage->write($cachePath, self::stage($placeholder?->getDataUri() ?? self::NONE));
+        } catch (\RuntimeException $e) {
+            // Permissions, a full disk, a purge racing the write: the placeholder is known, the page keeps it.
+            $this->logger?->warning('The placeholder of "{src}" could not be cached: {message}', [
+                'src' => $src,
+                'message' => $e->getMessage(),
+                'exception' => $e,
+            ]);
+        }
+
+        return $placeholder;
+    }
+
+    /**
+     * A non-blocking lock on the source file itself — no lock files to leave behind, the source exists (checked).
+     *
+     * @return resource|false|null the held lock; false when another process holds it; null when the filesystem gives
+     *                             no lock (fopen()/flock() failing, a remote or custom source) — then generate unlocked
+     */
+    private function tryLock(string $src)
+    {
+        try {
+            $handle = @fopen($this->imageSource->getAbsolutePath($src), 'r');
+        } catch (\InvalidArgumentException) {
+            return null;
+        }
+
+        if (false === $handle) {
+            return null;
+        }
+
+        if (flock($handle, \LOCK_EX | \LOCK_NB, $wouldBlock)) {
+            return $handle;
+        }
+
+        fclose($handle);
+
+        return $wouldBlock ? false : null;
     }
 
     private function cacheKey(): string
@@ -136,7 +200,12 @@ final class PlaceholderCache implements ResetInterface
             return false;
         }
 
-        $content = (string) file_get_contents($path);
+        // A purge may remove the file between is_file() and the read: a miss, not a warning (an ErrorException in debug).
+        $content = @file_get_contents($path);
+        if (false === $content) {
+            return false;
+        }
+
         if (self::NONE === $content) {
             return null;
         }
