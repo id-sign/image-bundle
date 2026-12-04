@@ -506,8 +506,9 @@ the component, `image_attributes()` and PHP callers (JSON APIs) all go through t
 alias like `ImageSourceInterface`, so an application decorates it to change the output of all of them at once. It
 returns `ImageAttributes`, an immutable value object (`src`, `width`, `height`, `sizes`, `sources`, `placeholder`,
 `attributes`, withers `withSizes()`/`withPlaceholder()`/`withAttribute()`, `JsonSerializable`). `sources` is
-re-indexed in the constructor (`array_values()`): a decorator that drops a format with `array_filter()` would
-otherwise turn the JSON `sources` into an object and leave `sources[0]` (read by `ImageUsageChecker`) undefined. Interface and value
+typed `list<…>` and not re-indexed: a decorator that drops a format with `array_filter()` must call `array_values()`
+itself — its PHPStan reports the non-list, the bundle does not fix a decorator's mistake (decided in the fifth 0.6
+review). Interface and value
 object are public API from 0.6: breaking changes only with a minor version and an UPGRADE entry; the value object may
 gain fields.
 
