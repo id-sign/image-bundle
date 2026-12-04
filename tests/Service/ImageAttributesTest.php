@@ -1,0 +1,90 @@
+<?php
+
+declare(strict_types=1);
+
+namespace IdSign\ImageBundle\Tests\Service;
+
+use IdSign\ImageBundle\Service\ImageAttributes;
+use IdSign\ImageBundle\Service\Placeholder;
+use PHPUnit\Framework\TestCase;
+
+class ImageAttributesTest extends TestCase
+{
+    private const DATA_URI = 'data:image/jpeg;base64,/9j/4AAQ';
+
+    private static function attributes(?Placeholder $placeholder = null): ImageAttributes
+    {
+        return new ImageAttributes(
+            '/_image/a.jpg/0123456789abcdef_640_auto_none_80.jpeg',
+            640,
+            480,
+            '100vw',
+            [['type' => 'image/webp', 'srcset' => '/_image/a.jpg/fedcba9876543210_640_auto_none_80.webp 640w']],
+            $placeholder,
+        );
+    }
+
+    public function testJsonCarriesThePlaceholderAndItsAttribute(): void
+    {
+        $json = json_encode(self::attributes(Placeholder::fromDataUri(self::DATA_URI)), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES);
+
+        self::assertSame(
+            '{"src":"/_image/a.jpg/0123456789abcdef_640_auto_none_80.jpeg","width":640,"height":480,"sizes":"100vw",'
+            .'"sources":[{"type":"image/webp","srcset":"/_image/a.jpg/fedcba9876543210_640_auto_none_80.webp 640w"}],'
+            .'"placeholder":"'.self::DATA_URI.'","attributes":{"data-blur-placeholder":""}}',
+            $json,
+        );
+    }
+
+    public function testJsonWithoutPlaceholderHasNoPlaceholderAttribute(): void
+    {
+        $data = json_decode(json_encode(self::attributes(), \JSON_THROW_ON_ERROR), true, 512, \JSON_THROW_ON_ERROR);
+
+        self::assertIsArray($data);
+        self::assertNull($data['placeholder']);
+        self::assertSame([], $data['attributes']);
+        // An object, not a list: client code iterates it with Object.entries().
+        self::assertStringContainsString('"attributes":{}', json_encode(self::attributes(), \JSON_THROW_ON_ERROR));
+    }
+
+    public function testPlaceholderAttributeFollowsThePlaceholder(): void
+    {
+        $without = self::attributes();
+        $with = $without->withPlaceholder(Placeholder::fromDataUri(self::DATA_URI));
+
+        self::assertFalse($without->hasPlaceholder());
+        self::assertSame([], $without->getImgAttributes());
+        self::assertTrue($with->hasPlaceholder());
+        self::assertSame([ImageAttributes::PLACEHOLDER_ATTRIBUTE => ''], $with->getImgAttributes());
+        self::assertSame([], $with->withPlaceholder(null)->getImgAttributes());
+    }
+
+    /**
+     * The template renders these from their own fields: set through withAttribute() they would appear twice in the
+     * component (the browser keeps the first) but once in JSON.
+     */
+    #[\PHPUnit\Framework\Attributes\TestWith(['style'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['SRC'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['sizes'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['onload'])]
+    public function testWithAttributeRefusesNamesTheComponentRendersItself(string $name): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('cannot be set through withAttribute()');
+
+        self::attributes()->withAttribute($name, 'x');
+    }
+
+    public function testWithersReturnACopy(): void
+    {
+        $original = self::attributes();
+        $changed = $original->withSizes('auto, 100vw')->withAttribute('data-id', '7');
+
+        self::assertSame('100vw', $original->sizes);
+        self::assertSame([], $original->attributes);
+        self::assertSame('auto, 100vw', $changed->sizes);
+        self::assertSame(['data-id' => '7'], $changed->getImgAttributes());
+        self::assertSame($original->sources, $changed->sources);
+        self::assertSame(480, $changed->height);
+    }
+}

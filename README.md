@@ -342,7 +342,8 @@ when the component is rendered, `image_url()` is called or `ImageUrlGenerator` b
 Enables an inline blur placeholder. A tiny 10px-wide JPEG thumbnail is base64-encoded and rendered as a CSS
 `background-image` with `filter: blur(20px)`. Once the full image loads, the placeholder is removed via `onload`. The
 placeholder is generated on-demand and cached on disk. When the source image does not exist, no placeholder is rendered
-and the image itself returns 404.
+and the image itself returns 404. An `<img>` with a placeholder carries the attribute `data-blur-placeholder` — a hook
+for your own scripts and CSS, which should not rely on the inline `style`.
 
 Can be set globally via `blur.enabled` in bundle configuration. The component attribute overrides the global setting.
 
@@ -992,6 +993,130 @@ check the result in the Facebook Sharing Debugger and the LinkedIn Post Inspecto
 | `watermark`      | string\|false | no       | Profile name, `false` to disable, omit for global default         |
 | `autoDimensions` | bool          | no       | Auto-calculate height from aspect ratio (overrides global config) |
 | `lossless`       | bool          | no       | Lossless encoding for WebP/AVIF output (overrides global config)  |
+
+### Image attributes outside the component (`image_attributes()`)
+
+Everything `<twig:Image>` renders — `<source>` types and `srcset`, `src`, `width`, `height`, `sizes`, the placeholder
+— is decided in one service, `ImageAttributesResolverInterface`, which the component uses itself. Use it where the
+markup is built elsewhere: images inserted by Alpine or other client code, a JSON API, a CSS background. HTML that
+htmx swaps in is rendered on the server, so the component works there as it is.
+
+`image_attributes()` takes the component's props by the same names, plus `sizes` and `loading`, and returns an
+`ImageAttributes` object (`src`, `width`, `height`, `sizes`, `sources`, `placeholder`, `attributes`). `|json_encode`
+gives:
+
+```json
+{
+  "src": "/_image/uploads/photo.jpg/2b2e…_640_auto_none_80.jpeg",
+  "width": 640,
+  "height": 480,
+  "sizes": "100vw",
+  "sources": [
+    {"type": "image/avif", "srcset": "/_image/uploads/photo.jpg/f1db…_320_auto_none_80.avif 320w, … 640w"},
+    {"type": "image/webp", "srcset": "/_image/uploads/photo.jpg/5080…_320_auto_none_80.webp 320w, … 640w"}
+  ],
+  "placeholder": "data:image/jpeg;base64,/9j/4AAQ…",
+  "attributes": {"decoding": "async", "data-blur-placeholder": ""}
+}
+```
+
+`placeholder` is `null` without one, `attributes` holds the further `<img>` attributes (`data-blur-placeholder` only
+with a placeholder). For an SVG source `sources` is empty and `sizes` is `null`, like the component renders it.
+
+**Alpine (or any client code):** set the placeholder through `el.style.backgroundImage`, not by concatenating style
+text (`:style="'background-image:…' + …"`): a property takes one value, so nothing in the data can append another
+declaration. Set `data-blur-placeholder` together with it — scripts that look for placeholders find images by it.
+Keep `width` and `height` on the inserted `<img>`; a `sizes` of `auto, …` works only with `loading="lazy"` and a
+`height` with the real aspect ratio of the file.
+
+```twig
+<div x-data="{ image: {{ image_attributes(product.image, 640, autoDimensions: true, blur: true, loading: 'lazy')|json_encode|e('html_attr') }} }">
+    <picture>
+        <template x-for="source in image.sources">
+            <source :type="source.type" :srcset="source.srcset" :sizes="image.sizes">
+        </template>
+        <img :src="image.src" :width="image.width" :height="image.height" alt="" loading="lazy"
+             x-init="
+                 Object.entries(image.attributes).forEach(([name, value]) => $el.setAttribute(name, value));
+                 if (image.placeholder) {
+                     $el.style.backgroundImage = `url('${image.placeholder}')`;
+                     $el.style.backgroundSize = 'cover';
+                     $el.addEventListener('load', () => $el.style.backgroundImage = 'none', { once: true });
+                 }
+             ">
+    </picture>
+</div>
+```
+
+**JSON API:** the object is `JsonSerializable`, so a controller returns it as it is:
+
+```php
+use IdSign\ImageBundle\Service\ImageAttributesResolverInterface;
+use Symfony\Component\HttpFoundation\JsonResponse;
+
+public function product(Product $product, ImageAttributesResolverInterface $images): JsonResponse
+{
+    return new JsonResponse([
+        'name' => $product->getName(),
+        'image' => $images->resolve($product->getImage(), 640, autoDimensions: true, blur: true),
+    ]);
+}
+```
+
+**CSS background (`image-set()`):** a background picks a candidate by type and pixel density, not by width, so it gets
+one width per format — build it from `image_url()`:
+
+```twig
+{% set src = 'uploads/hero.jpg' %}
+<section style="background-image: image-set(
+    url('{{ image_url(src, 1920, format: 'avif') }}') type('image/avif'),
+    url('{{ image_url(src, 1920, format: 'webp') }}') type('image/webp'),
+    url('{{ image_url(src, 1920, format: 'jpeg') }}') type('image/jpeg'))">
+```
+
+**Placeholder alone:** `image_placeholder(src)` returns the placeholder of a source — whatever `blur.enabled` says — or
+`null` (SVG, missing source or one above the source limits); it prints as its data URI:
+
+```twig
+{% set placeholder = image_placeholder('uploads/hero.jpg') %}
+<section {% if placeholder %}style="background-image: url('{{ placeholder }}'); background-size: cover"{% endif %}>
+```
+
+**Changing the output for the whole application:** decorate `ImageAttributesResolverInterface`. The component
+template renders from nothing but the returned object, so one decorator changes `<twig:Image>`, `image_attributes()`
+and your PHP callers alike — per request, route or source. `ImageAttributes` is immutable; `withSizes()`,
+`withPlaceholder()` and `withAttribute()` return a changed copy (the `data-blur-placeholder` attribute follows the
+placeholder; names the component renders itself — `src`, `width`, `height`, `sizes`, `srcset`, `style`, `onload` —
+are refused). Attributes given on `<twig:Image>` override the decorator's, except `class`, `data-controller` and
+`data-action`, which ux-twig-component joins. `image_placeholder()` reads the placeholder generator directly and does
+not pass through the decorator.
+
+```php
+use IdSign\ImageBundle\Service\ImageAttributes;
+use IdSign\ImageBundle\Service\ImageAttributesResolverInterface;
+use Symfony\Component\DependencyInjection\Attribute\AsDecorator;
+use Symfony\Component\DependencyInjection\Attribute\AutowireDecorated;
+
+#[AsDecorator(ImageAttributesResolverInterface::class)]
+final class ProductImageAttributes implements ImageAttributesResolverInterface
+{
+    public function __construct(#[AutowireDecorated] private readonly ImageAttributesResolverInterface $inner)
+    {
+    }
+
+    public function resolve(string $src, int $width, ?int $height = null, ?string $fit = null, int|array|null $quality = null,
+        string|false|null $watermark = null, ?bool $lossless = null, ?bool $autoDimensions = null, ?bool $blur = null,
+        ?string $sizes = null, ?string $loading = null): ImageAttributes
+    {
+        $attributes = $this->inner->resolve($src, $width, $height, $fit, $quality, $watermark, $lossless, $autoDimensions, $blur, $sizes, $loading);
+
+        return str_starts_with($src, '@products/') ? $attributes->withAttribute('data-product-image', '') : $attributes;
+    }
+}
+```
+
+`ImageAttributesResolverInterface` and `ImageAttributes` are public API from 0.6: a change that breaks a decorator or a
+caller comes only with a minor version and an entry in [UPGRADE.md](UPGRADE.md); `ImageAttributes` may gain fields.
 
 ## Logging
 

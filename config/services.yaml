@@ -87,18 +87,28 @@ services:
         arguments:
             $watermarks: '%id_sign_image.watermarks%'
 
-    # Twig Component
-    IdSign\ImageBundle\Twig\Component\ImageComponent:
+    # <source>, srcset, sizes and placeholder for the component, image_attributes() and PHP callers. Decorate the
+    # interface to change the output of all of them.
+    IdSign\ImageBundle\Service\ImageAttributesResolver:
         arguments:
             $formats: '%id_sign_image.formats%'
             $routePrefix: '%id_sign_image.route_prefix%'
             $blurEnabled: '%id_sign_image.blur.enabled%'
             $globalAutoDimensions: '%id_sign_image.auto_dimensions%'
             $defaultWatermark: '%id_sign_image.default_watermark%'
-            $maxWidth: '%id_sign_image.max_width%'
             $globalLossless: '%id_sign_image.lossless%'
 
-    # Twig Extension
+    IdSign\ImageBundle\Service\ImageAttributesResolverInterface:
+        alias: IdSign\ImageBundle\Service\ImageAttributesResolver
+
+    # Twig Component
+    IdSign\ImageBundle\Twig\Component\ImageComponent:
+        arguments:
+            $maxWidth: '%id_sign_image.max_width%'
+
+    # Twig Extensions
+    IdSign\ImageBundle\Twig\ImageAttributesExtension: ~
+
     IdSign\ImageBundle\Twig\ImageUrlExtension:
         arguments:
             $defaultWatermark: '%id_sign_image.default_watermark%'

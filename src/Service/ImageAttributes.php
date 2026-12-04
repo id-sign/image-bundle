@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace IdSign\ImageBundle\Service;
+
+/**
+ * Everything <twig:Image> renders for one image, also for code outside Twig (JSON for Alpine or other client code,
+ * CSS backgrounds). Returned by ImageAttributesResolverInterface; the component template renders from nothing else,
+ * so a decorator of the resolver changes the component and JSON alike.
+ *
+ * For an SVG source: src is the passthrough URL, sources is empty, sizes and placeholder are null.
+ */
+final class ImageAttributes implements \JsonSerializable
+{
+    /**
+     * Set on <img> when the image has a placeholder: a hook for the application's script, which must not rely on the
+     * inline style or a class. Client code that inserts the image from JSON sets it together with the background.
+     */
+    public const PLACEHOLDER_ATTRIBUTE = 'data-blur-placeholder';
+
+    private const RENDERED_ATTRIBUTES = ['src', 'width', 'height', 'sizes', 'srcset', 'style', 'onload'];
+
+    /**
+     * @param string                                    $src        URL of the <img> (the fallback format, or the SVG)
+     * @param int                                       $width      <img width>, the intrinsic width of the largest candidate
+     * @param int|null                                  $height     <img height>; null when unknown
+     * @param string|null                               $sizes      sizes of every <source>; null for SVG
+     * @param list<array{type: string, srcset: string}> $sources    one <source> per configured format, in priority order
+     * @param array<string, string>                     $attributes further <img> attributes: decoding="async" from the
+     *                                                              resolver, others from a decorator; attributes given
+     *                                                              on <twig:Image> override them, except class,
+     *                                                              data-controller and data-action, which
+     *                                                              ux-twig-component joins (both values)
+     */
+    public function __construct(
+        public readonly string $src,
+        public readonly int $width,
+        public readonly ?int $height,
+        public readonly ?string $sizes,
+        public readonly array $sources,
+        public readonly ?Placeholder $placeholder = null,
+        public readonly array $attributes = [],
+    ) {
+    }
+
+    public function hasPlaceholder(): bool
+    {
+        return null !== $this->placeholder;
+    }
+
+    /**
+     * The attributes for <img> beyond src, width, height, sizes and style: $attributes, then PLACEHOLDER_ATTRIBUTE
+     * when there is a placeholder.
+     *
+     * @return array<string, string>
+     */
+    public function getImgAttributes(): array
+    {
+        return null !== $this->placeholder ? [...$this->attributes, self::PLACEHOLDER_ATTRIBUTE => ''] : $this->attributes;
+    }
+
+    public function withSizes(?string $sizes): self
+    {
+        return new self($this->src, $this->width, $this->height, $sizes, $this->sources, $this->placeholder, $this->attributes);
+    }
+
+    /**
+     * PLACEHOLDER_ATTRIBUTE follows the placeholder — set it or remove it here, never separately. The component draws
+     * no placeholder for an SVG source (no <picture>, no background); on an SVG result it reaches JSON only.
+     */
+    public function withPlaceholder(?Placeholder $placeholder): self
+    {
+        return new self($this->src, $this->width, $this->height, $this->sizes, $this->sources, $placeholder, $this->attributes);
+    }
+
+    /**
+     * Names the component renders itself — src, width, height, sizes, srcset, style, onload — are refused: the template
+     * would print them twice (the browser keeps the first) while JSON clients would apply them, so the two outputs
+     * would differ. Use the constructor arguments or withSizes() / withPlaceholder() for those.
+     *
+     * @throws \InvalidArgumentException for a name the component renders itself
+     */
+    public function withAttribute(string $name, string $value): self
+    {
+        if (\in_array(strtolower($name), self::RENDERED_ATTRIBUTES, true)) {
+            throw new \InvalidArgumentException(\sprintf('The <img> attribute "%s" is rendered from its own field of ImageAttributes and cannot be set through withAttribute().', $name));
+        }
+
+        return new self($this->src, $this->width, $this->height, $this->sizes, $this->sources, $this->placeholder, [...$this->attributes, $name => $value]);
+    }
+
+    /**
+     * placeholder is the data URI (set it through el.style.backgroundImage = `url("${placeholder}")`, not by
+     * concatenating style text); attributes includes PLACEHOLDER_ATTRIBUTE when there is one.
+     *
+     * @return array{src: string, width: int, height: int|null, sizes: string|null, sources: list<array{type: string, srcset: string}>, placeholder: string|null, attributes: object}
+     */
+    public function jsonSerialize(): array
+    {
+        return [
+            'src' => $this->src,
+            'width' => $this->width,
+            'height' => $this->height,
+            'sizes' => $this->sizes,
+            'sources' => $this->sources,
+            'placeholder' => $this->placeholder?->getDataUri(),
+            'attributes' => (object) $this->getImgAttributes(),
+        ];
+    }
+}
