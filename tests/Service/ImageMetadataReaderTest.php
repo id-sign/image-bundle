@@ -243,6 +243,16 @@ class ImageMetadataReaderTest extends TestCase
         }
 
         try {
+            // ImageMagick 6 does not enforce these limits when reading a small WebP: nothing fails there to test.
+            $probe = new \Imagick();
+            try {
+                $probe->readImage(__DIR__.'/../Fixtures/rotated.webp');
+                self::markTestSkipped('This ImageMagick does not enforce resource limits on a WebP read.');
+            } catch (\ImagickException) {
+            } finally {
+                $probe->clear();
+            }
+
             self::assertSame(['width' => 0, 'height' => 0], $this->reader->getDimensions('rotated.webp'));
         } finally {
             foreach ($limits as $type => $limit) {
