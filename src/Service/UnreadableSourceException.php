@@ -11,8 +11,6 @@ namespace IdSign\ImageBundle\Service;
  * How long it counts depends on where it is thrown. From PlaceholderCache's own header ping it is kept in memory only,
  * so a fixed file is picked up on the next request. From a PlaceholderGeneratorInterface::generate() — after that ping
  * passed — the cache writes "broken": no placeholder and no new attempt for PlaceholderCache::BROKEN_RETRY_SECONDS.
- * ImageMetadataReader writes {"broken":true} to meta.json for the same time when the full read of a WebP with EXIF
- * fails.
  */
 final class UnreadableSourceException extends \RuntimeException
 {

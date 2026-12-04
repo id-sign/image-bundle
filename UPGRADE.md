@@ -107,8 +107,6 @@ reads source dimensions (and writes `meta.json`) for images that set a height.
   `max_execution_time` on the first render: open such pages once right after the deploy, or raise the limit for that
   time. Only one worker generates a given source; pages rendered meanwhile by other workers show that image without
   a placeholder. Deploy outside peak hours if many pages use `blur`. Changing `blur.size`, `blur.quality` or `blur.transparent` later regenerates them without a purge.
-- `meta.json` may hold `{"broken":true}` for a WebP with EXIF whose full read failed after a good header; it is read
-  again after 10 minutes.
 - The old `blur.txt` files are no longer read; they stay until `image:purge` or `deleteBySource()` removes them.
 
 ### PHP API

@@ -552,7 +552,7 @@ gain fields.
   placeholder is drawn there, a decorator's placeholder on an SVG result reaches JSON only.
 - **`sizes` and `loading`** reach the component as attributes, not props: `postMount(array $data)` receives the
   attributes left after the props (ux-twig-component passes them; the `attributes` key is unpacked only after
-  postMount, so the component reads it too — an array, or a `ComponentAttributes` object a wrapper component passes
+  postMount, so the component reads it too — an array, or any `Traversable` such as the `ComponentAttributes` object a wrapper component passes
   on as `attributes: attributes`; a direct attribute wins) and hands them to the resolver. A non-string
   `sizes` throws, as `ComponentAttributes::render()` did in 0.5. `sizes` goes to
   every `<source>` and to `<img>` (see Srcset generation for the default).
@@ -623,9 +623,10 @@ SVG (no sources, no `sizes`, no placeholder) instead of signing URLs the SVG bra
   marker): `ImageMetadataReader` treats it like a missing source — `0×0` in memory only, no `meta.json`, so a replaced
   file is picked up without `deleteBySource()` — and logs a warning on every render that shows it (a broken upload
   has to be visible). The failed ping stops at the header, so the repeated attempt is cheap. A WebP with the VP8X EXIF
-  flag is read fully (see Image metadata): when that read fails after a good header (a damaged body, a resource
-  limit), `meta.json` gets `{"broken":true}` — 0×0 without a read for `PlaceholderCache::BROKEN_RETRY_SECONDS`, then
-  one more attempt (age past PHP's stat cache), like the placeholder's `broken` marker. Up to 0.5.0 the exception
+  flag is read fully (see Image metadata); when that read fails after a good header (a damaged body, a resource limit
+  of `policy.xml`) it is handled the same way — the file or the host's limits need fixing, the warning says so. A
+  `{"broken":true}` marker with a retry window, like the placeholder's, was dropped in the fifth 0.6 review: a rare
+  case, and the host's to fix, not worth the code. Up to 0.5.0 the exception
   went through the component: 500 for every page with `autoDimensions`/`scale-down` on that source. The controller
   still answers 500 for its URL (it catches only `SourceTooLargeException`; a 4xx with a short-lived failure marker
   was deferred).
@@ -699,8 +700,9 @@ times). Not a lock on the source itself (found in the 0.6 reviews): on Windows `
 `LockFileEx`, and the Linux CIFS client turns it into a mandatory SMB lock too (Azure Files, Samba) — ImageMagick, and
 a controller encoding a variant of that source, could not read it; `stream_is_local()` cannot tell a CIFS mount. A
 lock that cannot be taken (`fopen()`/`flock()` failing without "would block") generates unlocked. A path the cache
-refuses (a custom source with laxer path rules) counts as "cannot be cached": no generator, a warning; a write that
-throws `InvalidArgumentException` is handled like a failed one (also in `ImageMetadataReader`). The absolute source path is resolved
+refuses (a custom source with laxer path rules) throws its `InvalidArgumentException` from `isCacheWritable()`,
+before any work — the developer's mistake to fix; `ImageMetadataReader` lets it through from `write()` as well
+(removing the staged file first). The absolute source path is resolved
 once in `get()` for the lock and the limits (the generator resolves it again — it gets only `src`), and the lock name
 assumes `getAbsolutePath()` returns the same path for a source every time: a custom source copying to a fresh temp
 file per call gets no mutual exclusion, generation still works. After the lock the cache is
@@ -724,9 +726,8 @@ to the target and renamed; no directory lock, see Image processing) and read wit
 `json_decode()` and a warning) counts as a miss and is rewritten. In-memory cache per request. Implements
 `ResetInterface` for FrankenPHP. A missing source (`exists()` false), an oversized one (`SourceTooLargeException`) and a
 broken one (`ImagickException` from the ping, logged as a warning) yield `0×0` kept only in the in-memory cache — no
-`meta.json` is written, so a source uploaded or fixed later is picked up on the next request. The exception is a WebP
-with the EXIF flag whose full read fails after a good header: `meta.json` gets `{"broken":true}`, 0×0 for
-`PlaceholderCache::BROKEN_RETRY_SECONDS`, then read again (`deleteBySource()` clears it sooner).
+`meta.json` is written, so a source uploaded or fixed later is picked up on the next request. A WebP with the EXIF
+flag whose full read fails after a good header counts as broken too.
 
 Used by `auto_dimensions` and `fit="scale-down"` — with `auto_dimensions`, when only `width` is provided, height is
 calculated from the source aspect ratio; with `scale-down`, `resolveScaleDownDimensions()` decides whether the source

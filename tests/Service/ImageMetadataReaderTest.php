@@ -6,7 +6,6 @@ namespace IdSign\ImageBundle\Tests\Service;
 
 use IdSign\ImageBundle\Cache\LocalFilesystemCacheStorage;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
-use IdSign\ImageBundle\Service\PlaceholderCache;
 use IdSign\ImageBundle\Service\SourceSizeValidator;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -231,11 +230,21 @@ class ImageMetadataReaderTest extends TestCase
 
     /**
      * A WebP with EXIF is read fully (its ping skips EXIF): when that read fails after the header (here a resource
-     * limit, also a damaged body), meta.json is marked broken for a while — not decoded on every render — and read
-     * again after the retry window.
+     * limit, also a damaged body), it is treated like a broken header — 0×0 in memory, nothing cached, a warning.
      */
-    public function testFullReadFailureIsMarkedBrokenAndRetriedLater(): void
+    public function testFullReadFailureBehavesLikeABrokenSource(): void
     {
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{mixed, string, array<mixed>}> */
+            public array $records = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = [$level, (string) $message, $context];
+            }
+        };
+        $reader = new ImageMetadataReader(new LocalFilesystemSource(__DIR__.'/../Fixtures'), new SourceSizeValidator(0), new LocalFilesystemCacheStorage($this->cacheDir, 3600, 0o660, 0o770), $logger);
+
         $limits = [];
         foreach ([\Imagick::RESOURCETYPE_AREA, \Imagick::RESOURCETYPE_MEMORY, \Imagick::RESOURCETYPE_DISK] as $type) {
             $limits[$type] = \Imagick::getResourceLimit($type);
@@ -253,22 +262,44 @@ class ImageMetadataReaderTest extends TestCase
                 $probe->clear();
             }
 
-            self::assertSame(['width' => 0, 'height' => 0], $this->reader->getDimensions('rotated.webp'));
+            self::assertSame(['width' => 0, 'height' => 0], $reader->getDimensions('rotated.webp'));
         } finally {
             foreach ($limits as $type => $limit) {
                 \Imagick::setResourceLimit($type, (int) $limit);
             }
         }
 
-        $file = $this->cacheDir.'/rotated.webp/meta.json';
-        self::assertSame('{"broken":true}', file_get_contents($file));
+        self::assertFileDoesNotExist($this->cacheDir.'/rotated.webp/meta.json');
+        self::assertCount(1, $logger->records);
+        self::assertSame('warning', $logger->records[0][0]);
 
-        $reader = fn (): ImageMetadataReader => new ImageMetadataReader(new LocalFilesystemSource(__DIR__.'/../Fixtures'), new SourceSizeValidator(0), new LocalFilesystemCacheStorage($this->cacheDir, 3600, 0o660, 0o770));
-        self::assertSame(['width' => 0, 'height' => 0], $reader()->getDimensions('rotated.webp'), 'within the retry window');
+        $reader->reset();
+        self::assertGreaterThan(0, $reader->getDimensions('rotated.webp')['width'], 'read again on the next request');
+    }
 
-        touch($file, time() - PlaceholderCache::BROKEN_RETRY_SECONDS - 1);
-        self::assertGreaterThan(0, $reader()->getDimensions('rotated.webp')['width']);
-        self::assertStringNotContainsString('broken', (string) file_get_contents($file));
+    /**
+     * A custom source may accept a path the cache refuses: the developer's to fix, so the exception reaches the page —
+     * and the staged temp file is removed all the same.
+     */
+    public function testPathTheCacheRefusesThrows(): void
+    {
+        $storage = $this->createStub(\IdSign\ImageBundle\Cache\CacheStorageInterface::class);
+        $storage->method('getAbsolutePath')->willReturn($this->cacheDir.'/meta.json');
+        $staged = [];
+        $storage->method('write')->willReturnCallback(static function (string $cachePath, string $sourcePath) use (&$staged): void {
+            $staged[] = $sourcePath;
+            throw new \InvalidArgumentException('Invalid cache path segment');
+        });
+
+        try {
+            (new ImageMetadataReader(new LocalFilesystemSource(__DIR__.'/../Fixtures'), new SourceSizeValidator(0), $storage))->getDimensions('test.jpg');
+            self::fail('An InvalidArgumentException was expected.');
+        } catch (\InvalidArgumentException $e) {
+            self::assertSame('Invalid cache path segment', $e->getMessage());
+        }
+
+        self::assertCount(1, $staged);
+        self::assertFileDoesNotExist($staged[0]);
     }
 
     /**
