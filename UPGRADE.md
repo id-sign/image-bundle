@@ -75,6 +75,13 @@ good). Check what this changes for you:
   `100vw` everywhere, decorate `ImageAttributesResolverInterface` (README, Picking sizes).
 - SVG images get no `sizes` (a given one is dropped; without `srcset` it meant nothing).
 
+### Development warnings
+
+With `kernel.debug` the component logs warnings (channel `id_sign_image`, profiler) for `loading="lazy"` with
+`fetchpriority="high"`, a hint `height` whose ratio differs from the source, and a missing `sizes` where `auto` does
+not apply — README, Logging → Development warnings. Nothing changes in production; in development the height check
+reads source dimensions (and writes `meta.json`) for images that set a height.
+
 ### Configuration
 
 - New `blur.transparent` (default `false`), see above.

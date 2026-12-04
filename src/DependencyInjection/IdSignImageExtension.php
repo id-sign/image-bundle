@@ -58,6 +58,9 @@ class IdSignImageExtension extends Extension implements PrependExtensionInterfac
         $container->setParameter('id_sign_image.max_width', $config['max_width']);
         $container->setParameter('id_sign_image.max_source_bytes', $config['max_source_bytes']);
         $container->setParameter('id_sign_image.max_source_pixels', $config['max_source_pixels']);
+        // Usage warnings of the component (ImageUsageChecker) in development only; a container without kernel.debug
+        // (a bare ContainerBuilder) counts as production.
+        $container->setParameter('id_sign_image.debug', $container->hasParameter('kernel.debug') && true === $container->getParameter('kernel.debug'));
         $container->setParameter('id_sign_image.serve_mode', $config['serve_mode']);
         $container->setParameter('id_sign_image.route_prefix', $config['route_prefix']);
 

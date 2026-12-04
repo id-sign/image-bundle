@@ -800,6 +800,20 @@ creates the channel itself; without MonologBundle the tag is ignored and the def
 Warnings: an ICC profile that cannot be converted, a source that cannot be read (a source above the limits is not
 logged — the controller answers 413 for it).
 
+### Development warnings
+
+`ImageUsageChecker` (`@internal`, in `Twig/Component/`) runs at the end of `ImageComponent::postMount()` and logs to
+the `id_sign_image` channel (profiler) — only when `id_sign_image.debug` is true, which `IdSignImageExtension` takes from
+`kernel.debug` (false without it, e.g. a bare `ContainerBuilder`); otherwise one early return. Three checks:
+`loading="lazy"` with `fetchpriority="high"`; a given `height` the file does not get (not `cover`, dimensions not
+replaced by `scale-down`) compared with `ImageMetadataReader::calculateHeight()` at ±1 px (it rounds) — reads and
+writes `meta.json` where production would not; no `sizes` when the resolved one is not `auto` and the srcset has more
+than one candidate. Dropped after counting on the id-sign and CPForge templates (2026-12-04: 0 warnings in the
+frontends, one per check in the id-sign admin): a separate "`width` below the smallest `device_sizes` without
+`sizes`" — the srcset then has one candidate and `sizes` changes nothing, the same reason the `sizes` check skips
+single candidates. LCP can only be measured in the browser; the bundle adds no script to the page. The JSON path
+(`image_attributes()`) is not checked.
+
 ### FrankenPHP / worker mode
 
 - `ImagickProcessor`: `clear()` in `finally` block (no `destroy()` — deprecated)
@@ -861,6 +875,10 @@ the sole author.
   `ImageComponentSnapshotTest` (the HTML of the component cases pinned in `tests/Twig/Component/snapshots/`, rendered
   like ux-twig-component does through `RendersImageComponent`, no attribute printed twice; `UPDATE_SNAPSHOTS=1`
   rewrites them — review the diff),
+  `ImageComponentSizesTest` (`sizes` on every `<source>` and `<img>` for each combination of `loading`, `fit`, given
+  and computed height, smaller and larger `scale-down` source; SVG without `sizes`),
+  `ImageUsageCheckerTest` (each development warning and its negatives through the component; off outside debug, no
+  metadata read then),
   `ImageComponent` (per-format quality, map prop, broken source with `autoDimensions`/`scale-down` renders without
   height),
   `ImageUrlExtension`, `ImageUrlGenerator` (format gate, height/fit and `max_width` rules for width and height, SVG
