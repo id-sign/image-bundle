@@ -72,7 +72,7 @@ final class PlaceholderCache implements ResetInterface
         // Catches a cache directory with wrong permissions (the usual deployment mistake); a full disk still fails
         // only at the write.
         if (!$this->isCacheWritable($cachePath)) {
-            $this->logger?->warning('The cache directory for "{src}" is not writable, it is rendered without a placeholder.', ['src' => $src]);
+            $this->logger?->warning('The placeholder of "{src}" cannot be cached (the cache directory is not writable, or the cache refuses the path), it is rendered without one.', ['src' => $src]);
 
             return $this->memo[$src] = null;
         }
@@ -94,8 +94,10 @@ final class PlaceholderCache implements ResetInterface
             return $this->memo[$src] = $this->generate($src, $cachePath);
         } finally {
             if (null !== $lock) {
-                flock($lock, \LOCK_UN);
-                fclose($lock);
+                [$handle, $path] = $lock;
+                @unlink($path);
+                flock($handle, \LOCK_UN);
+                fclose($handle);
             }
         }
     }
@@ -156,7 +158,7 @@ final class PlaceholderCache implements ResetInterface
         try {
             $staged = self::stage($content);
             $this->cacheStorage->write($cachePath, $staged);
-        } catch (\RuntimeException $e) {
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
             // write() leaves the staged file behind when it fails before moving it (the directory cannot be created):
             // one temp file per image and render would pile up.
             if (null !== $staged) {
@@ -181,7 +183,9 @@ final class PlaceholderCache implements ResetInterface
         try {
             $dir = \dirname($this->cacheStorage->getAbsolutePath($cachePath));
         } catch (\InvalidArgumentException) {
-            return true; // the write reports it
+            // A path the source accepts but the cache refuses (a custom source with laxer rules): nothing can be cached,
+            // so nothing is generated.
+            return false;
         }
 
         while (!is_dir($dir) && \dirname($dir) !== $dir) {
@@ -192,37 +196,37 @@ final class PlaceholderCache implements ResetInterface
     }
 
     /**
-     * A non-blocking lock on the source file itself — no lock files to leave behind, the source exists (checked).
+     * A lock file in the system temp directory, named after the source: one per source, removed after use. Not a lock on
+     * the source itself — on Windows and on SMB/CIFS mounts flock() is a mandatory lock that would keep ImageMagick (and
+     * the controller encoding a variant) from reading the source. A process that opens the file just as the holder
+     * removes it may lock an orphaned inode; the worst case is one decode twice.
      *
-     * @return resource|false|null the held lock; false when another process holds it; null when there is no lock to
-     *                             take — then generate unlocked
+     * @internal public for the tests
      */
-    private function tryLock(string $src)
+    public static function lockPath(string $absoluteSourcePath): string
     {
-        // Windows: flock() is LockFileEx, a mandatory lock — ImageMagick could not read the locked source.
-        if ('Windows' === \PHP_OS_FAMILY) {
-            return null;
-        }
+        return sys_get_temp_dir().'/id_sign_image_placeholder_'.sha1($absoluteSourcePath).'.lock';
+    }
 
+    /**
+     * @return array{resource, string}|false|null the held lock and its path; false when another process holds it; null
+     *                                            when there is no lock to take — then generate unlocked
+     */
+    private function tryLock(string $src): array|false|null
+    {
         try {
-            $path = $this->imageSource->getAbsolutePath($src);
+            $path = self::lockPath($this->imageSource->getAbsolutePath($src));
         } catch (\InvalidArgumentException) {
             return null;
         }
 
-        // A remote source (s3://, gs:// stream wrapper) has no flock(); opening it would cost a request.
-        if (!stream_is_local($path)) {
-            return null;
-        }
-
-        $handle = @fopen($path, 'r');
-
+        $handle = @fopen($path, 'c');
         if (false === $handle) {
             return null;
         }
 
         if (flock($handle, \LOCK_EX | \LOCK_NB, $wouldBlock)) {
-            return $handle;
+            return [$handle, $path];
         }
 
         fclose($handle);

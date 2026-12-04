@@ -122,6 +122,10 @@ reads source dimensions (and writes `meta.json`) for images that set a height.
   `generate()` for a data URI uses `ImageAttributesResolverInterface` (`->placeholder`) or `image_placeholder()`; code
   that built, extended or decorated it for other placeholders implements or decorates `PlaceholderGeneratorInterface`.
   An external URL as a placeholder is no longer possible.
+- `image_url()` is implemented by the new `ImageUrlRuntime` (a Twig runtime, autoconfigured): `ImageUrlExtension` only
+  declares the function and takes no arguments. Code that called `ImageUrlExtension::imageUrl()` or built the extension
+  by hand uses `ImageUrlRuntime` (same constructor and method). The services behind `image_url()` are now built only
+  when it is called.
 - `ImageComponent`'s constructor takes `(ImageAttributesResolverInterface, QualityResolver, int $maxWidth)`; the
   configuration it used to receive goes to `ImageAttributesResolver`, and `postMount()` takes `array $data = []` (the
   attributes left after the props). Only code that builds or extends the component is affected — a subclass that

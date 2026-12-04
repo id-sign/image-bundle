@@ -14,13 +14,14 @@ use IdSign\ImageBundle\Service\SourceSizeValidator;
 use IdSign\ImageBundle\Service\UrlSigner;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
 use IdSign\ImageBundle\Twig\ImageUrlExtension;
+use IdSign\ImageBundle\Twig\ImageUrlRuntime;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
-class ImageUrlExtensionTest extends TestCase
+class ImageUrlRuntimeTest extends TestCase
 {
-    private ImageUrlExtension $extension;
+    private ImageUrlRuntime $extension;
     private RequestStack $requestStack;
     private ImageMetadataReader&\PHPUnit\Framework\MockObject\Stub $metadataReader;
 
@@ -34,7 +35,7 @@ class ImageUrlExtensionTest extends TestCase
         $this->metadataReader = $this->createStub(ImageMetadataReader::class);
         $this->requestStack = new RequestStack();
 
-        $this->extension = new ImageUrlExtension(
+        $this->extension = new ImageUrlRuntime(
             $generator,
             $this->metadataReader,
             $this->requestStack,
@@ -74,7 +75,7 @@ class ImageUrlExtensionTest extends TestCase
     public function testWithoutRequestAndWithoutWebpConfiguredUsesTheSourceFallback(): void
     {
         $generator = new ImageUrlGenerator(new CachePathResolver(new UrlSigner('test-secret')), new FormatNegotiator(['avif']), new QualityResolver(80), '/_image', 4096);
-        $extension = new ImageUrlExtension($generator, $this->metadataReader, $this->requestStack, null, false, false);
+        $extension = new ImageUrlRuntime($generator, $this->metadataReader, $this->requestStack, null, false, false);
 
         self::assertStringEndsWith('.jpeg', $extension->imageUrl('photo.jpg', 800));
     }
@@ -105,7 +106,7 @@ class ImageUrlExtensionTest extends TestCase
 
     public function testWatermarkFalseDisablesDefault(): void
     {
-        $extension = new ImageUrlExtension(
+        $extension = new ImageUrlRuntime(
             $this->createUrlGenerator(),
             $this->metadataReader,
             $this->requestStack,
@@ -121,7 +122,7 @@ class ImageUrlExtensionTest extends TestCase
 
     public function testDefaultWatermarkAppliedWhenNull(): void
     {
-        $extension = new ImageUrlExtension(
+        $extension = new ImageUrlRuntime(
             $this->createUrlGenerator(),
             $this->metadataReader,
             $this->requestStack,
@@ -154,7 +155,7 @@ class ImageUrlExtensionTest extends TestCase
     public function testNegotiatedFormatGetsItsConfiguredQuality(): void
     {
         $generator = new ImageUrlGenerator(new CachePathResolver(new UrlSigner('test-secret')), new FormatNegotiator(['avif', 'webp']), new QualityResolver(80, ['avif' => 50]), '/_image', 4096);
-        $extension = new ImageUrlExtension($generator, $this->metadataReader, $this->requestStack, null, false, false);
+        $extension = new ImageUrlRuntime($generator, $this->metadataReader, $this->requestStack, null, false, false);
         $this->requestStack->push(Request::create('/', 'GET', [], [], [], ['HTTP_ACCEPT' => 'image/avif,image/webp']));
 
         self::assertStringEndsWith('_50.avif', $extension->imageUrl('photo.jpg', 800));
@@ -166,7 +167,7 @@ class ImageUrlExtensionTest extends TestCase
     {
         $metadataReader = $this->createMock(ImageMetadataReader::class);
         $metadataReader->expects($this->never())->method('calculateHeight');
-        $extension = new ImageUrlExtension($this->createUrlGenerator(), $metadataReader, $this->requestStack, null, true, false);
+        $extension = new ImageUrlRuntime($this->createUrlGenerator(), $metadataReader, $this->requestStack, null, true, false);
 
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('fit must be cover, contain, scale-down');
@@ -178,7 +179,7 @@ class ImageUrlExtensionTest extends TestCase
     {
         $metadataReader = $this->createMock(ImageMetadataReader::class);
         $metadataReader->expects($this->never())->method('resolveScaleDownDimensions');
-        $extension = new ImageUrlExtension($this->createUrlGenerator(), $metadataReader, $this->requestStack, null, false, false);
+        $extension = new ImageUrlRuntime($this->createUrlGenerator(), $metadataReader, $this->requestStack, null, false, false);
 
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('height must be at least 1');
@@ -190,7 +191,7 @@ class ImageUrlExtensionTest extends TestCase
     {
         $metadataReader = $this->createMock(ImageMetadataReader::class);
         $metadataReader->expects($this->never())->method('resolveScaleDownDimensions');
-        $extension = new ImageUrlExtension($this->createUrlGenerator(), $metadataReader, $this->requestStack, null, false, false);
+        $extension = new ImageUrlRuntime($this->createUrlGenerator(), $metadataReader, $this->requestStack, null, false, false);
 
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('image_url() for src "photo.jpg": height must be at least 1 and at most id_sign_image.max_width (4096)');
@@ -202,7 +203,7 @@ class ImageUrlExtensionTest extends TestCase
     {
         $metadataReader = $this->createMock(ImageMetadataReader::class);
         $metadataReader->expects($this->never())->method('calculateHeight');
-        $extension = new ImageUrlExtension($this->createUrlGenerator(), $metadataReader, $this->requestStack, null, true, false);
+        $extension = new ImageUrlRuntime($this->createUrlGenerator(), $metadataReader, $this->requestStack, null, true, false);
 
         $this->expectException(\InvalidArgumentException::class);
 
@@ -248,7 +249,7 @@ class ImageUrlExtensionTest extends TestCase
         $metadataReader = $this->createMock(ImageMetadataReader::class);
         $metadataReader->expects(self::never())->method('calculateHeight');
 
-        $extension = new ImageUrlExtension(
+        $extension = new ImageUrlRuntime(
             $this->createUrlGenerator(),
             $metadataReader,
             $this->requestStack,
@@ -267,7 +268,7 @@ class ImageUrlExtensionTest extends TestCase
         $metadataReader = $this->createMock(ImageMetadataReader::class);
         $metadataReader->expects(self::never())->method('calculateHeight');
 
-        $extension = new ImageUrlExtension(
+        $extension = new ImageUrlRuntime(
             $this->createUrlGenerator(),
             $metadataReader,
             $this->requestStack,
@@ -284,7 +285,7 @@ class ImageUrlExtensionTest extends TestCase
     public function testAutoDimensionsWithMissingSourceKeepsAutoHeight(): void
     {
         $cacheDir = sys_get_temp_dir().'/id_sign_image_url_test_'.uniqid();
-        $extension = new ImageUrlExtension(
+        $extension = new ImageUrlRuntime(
             $this->createUrlGenerator(),
             new ImageMetadataReader(new LocalFilesystemSource(__DIR__.'/../Fixtures'), new SourceSizeValidator(0), new LocalFilesystemCacheStorage($cacheDir, 3600, null, 0o770)),
             $this->requestStack,
@@ -301,7 +302,7 @@ class ImageUrlExtensionTest extends TestCase
 
     public function testGlobalAutoDimensionsRespected(): void
     {
-        $extension = new ImageUrlExtension(
+        $extension = new ImageUrlRuntime(
             $this->createUrlGenerator(),
             $this->metadataReader,
             $this->requestStack,
@@ -316,14 +317,6 @@ class ImageUrlExtensionTest extends TestCase
         $url = $extension->imageUrl('photo.jpg', 800, fit: 'contain', format: 'webp');
 
         self::assertStringContainsString('_600_', $url);
-    }
-
-    public function testRegistersFunction(): void
-    {
-        $functions = $this->extension->getFunctions();
-
-        self::assertCount(1, $functions);
-        self::assertSame('image_url', $functions[0]->getName());
     }
 
     public function testImageUrlThrowsWhenWidthIsZero(): void
@@ -357,7 +350,7 @@ class ImageUrlExtensionTest extends TestCase
 
     public function testGlobalLosslessAppliesWhenParamIsNull(): void
     {
-        $extension = new ImageUrlExtension(
+        $extension = new ImageUrlRuntime(
             $this->createUrlGenerator(),
             $this->metadataReader,
             $this->requestStack,
@@ -373,7 +366,7 @@ class ImageUrlExtensionTest extends TestCase
 
     public function testLosslessParameterOverridesGlobal(): void
     {
-        $extension = new ImageUrlExtension(
+        $extension = new ImageUrlRuntime(
             $this->createUrlGenerator(),
             $this->metadataReader,
             $this->requestStack,
@@ -420,12 +413,12 @@ class ImageUrlExtensionTest extends TestCase
         self::assertStringStartsWith('/_image/', $url);
     }
 
-    private function createExtensionNeverResolvingScaleDown(): ImageUrlExtension
+    private function createExtensionNeverResolvingScaleDown(): ImageUrlRuntime
     {
         $metadataReader = $this->createMock(ImageMetadataReader::class);
         $metadataReader->expects(self::never())->method('resolveScaleDownDimensions');
 
-        return new ImageUrlExtension(
+        return new ImageUrlRuntime(
             $this->createUrlGenerator(),
             $metadataReader,
             $this->requestStack,
@@ -462,7 +455,7 @@ class ImageUrlExtensionTest extends TestCase
             ->with('uploads/photo.jpg', 800)
             ->willReturn(600);
 
-        $extension = new ImageUrlExtension(
+        $extension = new ImageUrlRuntime(
             new ImageUrlGenerator($resolver, new FormatNegotiator(['avif', 'webp']), new QualityResolver(80), '/_image', 4096),
             $metadataReader,
             new RequestStack(),
@@ -482,5 +475,17 @@ class ImageUrlExtensionTest extends TestCase
         $url = $this->extension->imageUrl('@reference/uploads/photo.jpg', 800, format: 'webp');
 
         self::assertStringStartsWith('/_image/%40reference/uploads/photo.jpg/', $url);
+    }
+
+    /**
+     * The extension declares image_url() on the runtime, so Twig builds the services only when it is called.
+     */
+    public function testExtensionDeclaresTheFunctionOnTheRuntime(): void
+    {
+        $functions = (new ImageUrlExtension())->getFunctions();
+
+        self::assertCount(1, $functions);
+        self::assertSame('image_url', $functions[0]->getName());
+        self::assertSame([ImageUrlRuntime::class, 'imageUrl'], $functions[0]->getCallable());
     }
 }
