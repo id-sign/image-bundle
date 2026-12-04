@@ -79,9 +79,12 @@ src/
 │   └── CachePathResolver.php
 ├── Twig/
 │   ├── ImageUrlExtension.php
+│   ├── ImageUrlRuntime.php
 │   ├── ImageAttributesExtension.php
+│   ├── ImageAttributesRuntime.php
 │   └── Component/
-│       └── ImageComponent.php
+│       ├── ImageComponent.php
+│       └── ImageUsageChecker.php
 └── Command/
     └── PurgeCacheCommand.php
 
@@ -255,7 +258,7 @@ else — URL, HMAC payload, cache directory, `meta.json`/placeholder location, `
 about sources, and `@reference/logo.png` and `logo.png` can never share a cache entry.
 
 `SourcePath::normalize()` strips a leading `/` and `@default/` at the four entry points where `src` comes from user
-code (`ImageComponent::postMount()`, `ImageUrlExtension::imageUrl()`, `ImageUrlGenerator::generate()`,
+code (`ImageComponent::postMount()`, `ImageUrlRuntime::imageUrl()`, `ImageUrlGenerator::generate()`,
 `PurgeCacheCommand`), so `@default/x.jpg`, `/x.jpg` and `x.jpg` yield one URL and one cache directory. The slash
 matters: `LocalFilesystemSource` and the cache storage ignore it, but it would stay in the signed payload and produce
 `/_image//x.jpg/…`. (The 0.4 notes claimed nginx's `merge_slashes` then broke the signature with a 403; with the
@@ -661,13 +664,18 @@ nearest existing directory on the path, `is_writable()`, on a miss only) skips t
 placeholder could not be cached and would be decoded on every render. A write that still fails (a full disk, a purge
 racing it) is logged, the staged temp file removed (`write()` leaves it behind when the directory cannot be created —
 one file per image and render would pile up in `/tmp`) and the placeholder returned; the same in `ImageMetadataReader`
-for `meta.json`, where a failed write only costs a ping next time. **One generator per source:** a non-blocking `flock(LOCK_EX | LOCK_NB)` on the source file itself (no
-lock files; the source exists, checked); a worker that finds it held renders this page without the placeholder
-(memory only) instead of decoding the same source in parallel — after a deploy that changes the key, every
-placeholder is missing at once (a listing of 50 PNGs × 8 parallel requests decoded each source 8 times). A filesystem
-that gives no lock (`fopen()`/`flock()` failing without "would block") generates unlocked, and so do Windows
-(`flock()` is the mandatory `LockFileEx` there: ImageMagick could not read the locked source) and a source path that
-is not local (`stream_is_local()` — an `s3://` wrapper would cost a request just to fail to lock). After the lock the cache is
+for `meta.json`, where a failed write only costs a ping next time. **One generator per source:** a non-blocking `flock(LOCK_EX | LOCK_NB)` on a lock file of its own,
+`sys_get_temp_dir()/id_sign_image_placeholder_{sha1(absolute source path)}.lock` (`PlaceholderCache::lockPath()`),
+removed after use (before the unlock, so a newcomer can only start once the cache is written; one opening the file as
+it is removed may lock an orphaned inode — at worst one decode twice). A worker that finds it held renders this page
+without the placeholder (memory only) instead of decoding the same source in parallel — after a deploy that changes
+the key, every placeholder is missing at once (a listing of 50 PNGs × 8 parallel requests decoded each source 8
+times). Not a lock on the source itself (found in the 0.6 reviews): on Windows `flock()` is the mandatory
+`LockFileEx`, and the Linux CIFS client turns it into a mandatory SMB lock too (Azure Files, Samba) — ImageMagick, and
+a controller encoding a variant of that source, could not read it; `stream_is_local()` cannot tell a CIFS mount. A
+lock that cannot be taken (`fopen()`/`flock()` failing without "would block") generates unlocked. A path the cache
+refuses (a custom source with laxer path rules) counts as "cannot be cached": no generator, a warning; a write that
+throws `InvalidArgumentException` is handled like a failed one (also in `ImageMetadataReader`). After the lock the cache is
 read again (another worker may just have written it). The key (`getCacheKey()`, 1-64 of `[A-Za-z0-9._-]`, else `LogicException`)
 holds the version and the settings (`v1-10-90`, `-t` with `blur.transparent`), so changing them needs no purge — the
 old `blur.txt` kept stale placeholders until a purge. A source written non-atomically can be cached half-empty
@@ -687,14 +695,16 @@ the processor's autorotation. Cached as `meta.json` in the source image's cache 
 to the target and renamed; no directory lock, see Image processing) and read without the storage's TTL; an empty or corrupt file (a reader that raced a non-atomic writer used to get `null` from
 `json_decode()` and a warning) counts as a miss and is rewritten. In-memory cache per request. Implements
 `ResetInterface` for FrankenPHP. A missing source (`exists()` false), an oversized one (`SourceTooLargeException`) and a
-broken one (`ImagickException`, logged as a warning) yield `0×0` kept only in the in-memory cache — no `meta.json` is
-written, so a source uploaded or fixed later is picked up on the next request.
+broken one (`ImagickException` from the ping, logged as a warning) yield `0×0` kept only in the in-memory cache — no
+`meta.json` is written, so a source uploaded or fixed later is picked up on the next request. The exception is a WebP
+with the EXIF flag whose full read fails after a good header: `meta.json` gets `{"broken":true}`, 0×0 for
+`PlaceholderCache::BROKEN_RETRY_SECONDS`, then read again (`deleteBySource()` clears it sooner).
 
 Used by `auto_dimensions` and `fit="scale-down"` — with `auto_dimensions`, when only `width` is provided, height is
 calculated from the source aspect ratio; with `scale-down`, `resolveScaleDownDimensions()` decides whether the source
 fits the box.
 The `calculateHeight(string $src, int $width): ?int` method encapsulates the proportional height calculation — used by
-`ImageAttributesResolver`, `ImageUrlExtension` and `ImageUsageChecker` to avoid duplication.
+`ImageAttributesResolver`, `ImageUrlRuntime` and `ImageUsageChecker` to avoid duplication.
 
 ### Format negotiation
 
@@ -733,7 +743,10 @@ not serve and, when `$format` is `null`, picks one it does — see Format resolu
 
 ### Twig function `image_url()`
 
-`ImageUrlExtension` registers an `image_url()` Twig function for generating a single optimized image URL (as opposed to
+`ImageUrlExtension` declares an `image_url()` Twig function, `ImageUrlRuntime` (a Twig runtime, autoconfigured as
+`twig.runtime`) implements it — like `ImageAttributesExtension`/`ImageAttributesRuntime` for `image_attributes()` and
+`image_placeholder()`. The runtimes hold the services, so Twig builds them when a function is first called, not with
+every environment (a page without images pays nothing). It generates a single optimized image URL (as opposed to
 the `<twig:Image>` component which generates a full `<picture>` tag). Useful for og tags, emails, JSON-LD, or any
 context where a single URL is needed.
 
@@ -902,7 +915,7 @@ the sole author.
   `SrcsetGenerator`,
   `Placeholder` (type list, base64 body, `fromBinary()`, a 1 MiB body refused in linear time), `ImageAttributes` (JSON shape, `data-blur-placeholder` follows the
   placeholder, withers), `ImageAttributesResolver` (no generator call without blur, SVG, sizes, argument checks),
-  `ImageAttributesExtension` (container-wired: decorator changes component and JSON alike, a custom generator over
+  `ImageAttributesExtension`/`ImageAttributesRuntime` (container-wired: decorator changes component and JSON alike, a custom generator over
   the alias changes component, `image_attributes()` and `image_placeholder()`, `image_attributes()` message),
   `ImageComponentSnapshotTest` (the HTML of the component cases pinned in `tests/Twig/Component/snapshots/`, rendered
   like ux-twig-component does through `RendersImageComponent`, no attribute printed twice; `UPDATE_SNAPSHOTS=1`
@@ -913,7 +926,7 @@ the sole author.
   metadata read then),
   `ImageComponent` (per-format quality, map prop, broken source with `autoDimensions`/`scale-down` renders without
   height),
-  `ImageUrlExtension`, `ImageUrlGenerator` (format gate, height/fit and `max_width` rules for width and height, SVG
+  `ImageUrlRuntime` (+ the extension declares the function on the runtime), `ImageUrlGenerator` (format gate, height/fit and `max_width` rules for width and height, SVG
   passthrough, quality resolved per negotiated format),
   `ImagickProcessor`
   (AVIF/WebP quality + AVIF lossless regression — skips when no AVIF encoder; + srcset breakpoint width; a watermark

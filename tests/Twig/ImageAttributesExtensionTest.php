@@ -12,6 +12,7 @@ use IdSign\ImageBundle\Service\PlaceholderGeneratorInterface;
 use IdSign\ImageBundle\Tests\Twig\Component\RendersImageComponent;
 use IdSign\ImageBundle\Twig\Component\ImageComponent;
 use IdSign\ImageBundle\Twig\ImageAttributesExtension;
+use IdSign\ImageBundle\Twig\ImageAttributesRuntime;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
@@ -67,6 +68,7 @@ class ImageAttributesExtensionTest extends TestCase
 
         $container->getDefinition(ImageComponent::class)->setPublic(true)->setShared(false);
         $container->getDefinition(ImageAttributesExtension::class)->setPublic(true);
+        $container->getDefinition(ImageAttributesRuntime::class)->setPublic(true);
         $container->compile();
 
         return $container;
@@ -78,6 +80,8 @@ class ImageAttributesExtensionTest extends TestCase
         $extension = $container->get(ImageAttributesExtension::class);
         self::assertInstanceOf(ImageAttributesExtension::class, $extension);
         $twig->addExtension($extension);
+        // As TwigBundle's runtime loader does for services tagged twig.runtime.
+        $twig->addRuntimeLoader(new \Twig\RuntimeLoader\FactoryRuntimeLoader([ImageAttributesRuntime::class => static fn () => $container->get(ImageAttributesRuntime::class)]));
 
         return $twig->render('page');
     }

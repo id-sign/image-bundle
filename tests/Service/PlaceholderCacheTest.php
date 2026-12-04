@@ -203,7 +203,7 @@ class PlaceholderCacheTest extends TestCase
     {
         // flock() locks belong to the open file description: a second fopen() in this process conflicts like another
         // worker would.
-        $other = fopen($this->sourceDir.'/test.jpg', 'r');
+        $other = fopen(PlaceholderCache::lockPath($this->sourceDir.'/test.jpg'), 'c');
         self::assertNotFalse($other);
         self::assertTrue(flock($other, \LOCK_EX));
 
@@ -259,6 +259,46 @@ class PlaceholderCacheTest extends TestCase
         self::assertStringContainsString('could not be cached', $logger->records[0][1]);
     }
 
+    /**
+     * The lock is a file of its own: the source stays readable while the generator runs (on Windows and SMB/CIFS a lock
+     * on the source would be mandatory and keep ImageMagick out), and the lock file is removed afterwards.
+     */
+    public function testSourceIsNotLockedAndTheLockFileIsRemoved(): void
+    {
+        $source = $this->sourceDir.'/test.jpg';
+        $generator = $this->createMock(PlaceholderGeneratorInterface::class);
+        $generator->method('getCacheKey')->willReturn('custom-1');
+        $generator->expects($this->once())->method('generate')->willReturnCallback(static function () use ($source): Placeholder {
+            $handle = fopen($source, 'r');
+            self::assertNotFalse($handle);
+            self::assertTrue(flock($handle, \LOCK_EX | \LOCK_NB), 'the source is not locked during generation');
+            flock($handle, \LOCK_UN);
+            fclose($handle);
+            self::assertFileExists(PlaceholderCache::lockPath($source), 'the lock file is held meanwhile');
+
+            return Placeholder::fromDataUri(self::PNG);
+        });
+
+        self::assertNotNull($this->cache($generator)->get('test.jpg'));
+        self::assertFileDoesNotExist(PlaceholderCache::lockPath($source));
+    }
+
+    /**
+     * A custom source may accept a path the cache refuses: nothing could be cached, so nothing is generated — and the
+     * page renders instead of answering 500 on every render after a full decode.
+     */
+    public function testPathTheCacheRefusesSkipsTheGenerator(): void
+    {
+        $storage = $this->createStub(\IdSign\ImageBundle\Cache\CacheStorageInterface::class);
+        $storage->method('getAbsolutePath')->willThrowException(new \InvalidArgumentException('Invalid cache path segment'));
+        $logger = self::logger();
+
+        $cache = new PlaceholderCache($this->generator(null, calls: 0), new LocalFilesystemSource($this->sourceDir), new SourceSizeValidator(0), $storage, $logger);
+
+        self::assertNull($cache->get('test.jpg'));
+        self::assertStringContainsString('cannot be cached', $logger->records[0][1] ?? '');
+    }
+
     public function testStagedFileIsRemovedWhenTheCacheCannotBeWritten(): void
     {
         $storage = $this->createStub(\IdSign\ImageBundle\Cache\CacheStorageInterface::class);
@@ -290,7 +330,7 @@ class PlaceholderCacheTest extends TestCase
 
         try {
             self::assertNull($this->cache($this->generator(Placeholder::fromDataUri(self::PNG), calls: 0), logger: $logger)->get('test.jpg'));
-            self::assertStringContainsString('not writable', $logger->records[0][1] ?? '');
+            self::assertStringContainsString('cannot be cached', $logger->records[0][1] ?? '');
         } finally {
             chmod($this->cacheDir, 0o755);
         }

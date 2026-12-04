@@ -182,7 +182,8 @@ class ImageMetadataReader implements ResetInterface
         try {
             $staged = self::stage($json);
             $this->cacheStorage->write($cachePath, $staged);
-        } catch (\RuntimeException $e) {
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            // An invalid path (a custom source accepting a path the cache refuses) costs a ping next time, not the page.
             // write() leaves the staged file behind when it fails before moving it: remove it, or one temp file per
             // image and render piles up.
             if (null !== $staged) {

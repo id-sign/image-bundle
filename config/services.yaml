@@ -123,10 +123,13 @@ services:
         arguments:
             $maxWidth: '%id_sign_image.max_width%'
 
-    # Twig Extensions
+    # Twig Extensions: the extensions only declare the functions; the runtimes (autoconfigured as twig.runtime) hold the
+    # services and are built when a function is first called, not with every Twig environment.
     IdSign\ImageBundle\Twig\ImageAttributesExtension: ~
+    IdSign\ImageBundle\Twig\ImageAttributesRuntime: ~
+    IdSign\ImageBundle\Twig\ImageUrlExtension: ~
 
-    IdSign\ImageBundle\Twig\ImageUrlExtension:
+    IdSign\ImageBundle\Twig\ImageUrlRuntime:
         arguments:
             $defaultWatermark: '%id_sign_image.default_watermark%'
             $globalAutoDimensions: '%id_sign_image.auto_dimensions%'
