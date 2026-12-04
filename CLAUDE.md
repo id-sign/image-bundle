@@ -54,6 +54,10 @@ src/
 │   ├── SrcsetGenerator.php
 │   ├── BlurPlaceholderGenerator.php
 │   ├── ImageMetadataReader.php
+│   ├── ImageAttributesResolverInterface.php
+│   ├── ImageAttributesResolver.php
+│   ├── ImageAttributes.php
+│   ├── Placeholder.php
 │   ├── QualityResolver.php
 │   ├── SourceSizeValidator.php
 │   ├── SourceTooLargeException.php
@@ -72,6 +76,7 @@ src/
 │   └── CachePathResolver.php
 ├── Twig/
 │   ├── ImageUrlExtension.php
+│   ├── ImageAttributesExtension.php
 │   └── Component/
 │       └── ImageComponent.php
 └── Command/
@@ -488,9 +493,54 @@ string `"0660"` are the usual mistakes; from `%env(int:…)%` the mode is decima
 Watermark profile name is part of the cache path (`_wm-{profile}` suffix) and HMAC signature. Same image with different
 watermark profiles = different cached files.
 
+### Image attributes (`ImageAttributesResolverInterface`)
+
+`ImageAttributesResolver` is the one place that decides `<source>`, `srcset`, `sizes` and the placeholder of an image:
+the component, `image_attributes()` and PHP callers (JSON APIs) all go through the interface, which is a service
+alias like `ImageSourceInterface`, so an application decorates it to change the output of all of them at once. It
+returns `ImageAttributes`, an immutable value object (`src`, `width`, `height`, `sizes`, `sources`, `placeholder`,
+`attributes`, withers `withSizes()`/`withPlaceholder()`/`withAttribute()`, `JsonSerializable`). Interface and value
+object are public API from 0.6: breaking changes only with a minor version and an UPGRADE entry; the value object may
+gain fields.
+
+- **The template renders from `image` only.** Any computation left in the template would make a decorator change the
+  JSON but not the component. The component keeps its own entry checks (prop-specific messages) and calls the
+  resolver in `postMount()`; the resolver repeats them through `ImageUrlGenerator::assertArguments()` for direct
+  callers (`image_url()`'s pattern).
+- **`Placeholder`** is the only way a placeholder reaches HTML: no public constructor, `fromDataUri()` accepts only a
+  type from `Placeholder::MIME_TYPES` and a base64 body (`strspn`, not a regex — `pcre.backtrack_limit` without JIT
+  would turn a long body into `false`, i.e. "invalid" on every render). A body of `[A-Za-z0-9+/=]` cannot leave the
+  `url(…)` of the inline style, so a decorator cannot inject CSS either. `BlurPlaceholderGenerator::readCache()` runs
+  the same check, so a `blur.txt` that would fail at render time is a cache miss.
+- **`data-blur-placeholder`** follows the placeholder: `ImageAttributes::getImgAttributes()` adds it when there is one,
+  so the template and the JSON (`attributes`) cannot disagree. `decoding="async"` is a default attribute of the value
+  object as well (`ImageAttributesResolver::DEFAULT_ATTRIBUTES`); the template passes `image.imgAttributes` to
+  `attributes.defaults()`, so attributes given on `<twig:Image>` win — except `class`, `data-controller` and
+  `data-action`, which `ComponentAttributes::defaults()` joins. Doing it in PHP instead of a Twig `|merge` saved ~1 μs
+  per image. `withAttribute()` refuses the names the template renders from their own fields (`src`, `width`,
+  `height`, `sizes`, `srcset`, `style`, `onload`): the component would print them twice (the browser keeps the first)
+  while JSON clients apply them. The SVG branch renders `image.attributes`, without `data-blur-placeholder`: no
+  placeholder is drawn there, a decorator's placeholder on an SVG result reaches JSON only.
+- **`sizes` and `loading`** reach the component as attributes, not props: `postMount(array $data)` receives the
+  attributes left after the props (ux-twig-component passes them; the `attributes` key is unpacked only after
+  postMount, so the component reads it too, a direct attribute winning) and hands them to the resolver. A non-string
+  `sizes` throws, as `ComponentAttributes::render()` did in 0.5. `sizes` goes to
+  every `<source>` (default `100vw`); `loading` is accepted for a `sizes="auto"` rule and not used yet.
+- **Placeholder only on request:** `resolve()` calls the generator only when `blur` (or `blur.enabled`) asks for it —
+  ux-twig-component evaluates every exposed method eagerly, so this must be decided in the resolver. `blur="false"`
+  on the component still cannot switch off `blur.enabled` (the prop is a plain bool, kept as in 0.5); the resolver's
+  `$blur = false` can.
+- `image_placeholder(src)` reads `BlurPlaceholderGenerator` directly (whatever `blur.enabled` says) and does not pass
+  through the decorator; a global placeholder change belongs in the generator.
+- Measured on the full ux-twig-component render (PHP 8.5, opcache, no xdebug, median of 7, 200 images per page):
+  raster 29.8 → 31.1 μs, `autoDimensions` 30.3 → 31.1 μs, SVG 13.0 → 13.2 μs against 0.5.0. The remaining ~1 μs is
+  the 0.5 template variables (`sources`, `fallbackSrc`, `svgSrc`, `resolvedHeight`, `showBlur`, `blurDataUri`), kept
+  exposed for applications that override the template; they are read from `image`.
+
 ### Twig component
 
-`ImageComponent` is a `symfony/ux-twig-component` class component with `#[AsTwigComponent]`.
+`ImageComponent` is a `symfony/ux-twig-component` class component with `#[AsTwigComponent]`. It validates the props
+and delegates everything else to `ImageAttributesResolverInterface` (see above); the template reads `image`.
 
 **Props:** `src`, `width`, `height` (optional), `fit` (optional), `blur` (optional bool), `quality` (optional
 int|map format => int, see Quality per format), `autoDimensions` (optional bool|null), `watermark` (optional
@@ -511,13 +561,13 @@ removed for the same reason (it hid the client-side breakage).
 **All other attributes** pass through to `<img>` via `{{ attributes }}` — `alt`, `class`, `id`, `loading`, `sizes`,
 `data-*`, `aria-*`, etc.
 
-**Default:** `decoding="async"` (overridable). No default `loading` attribute.
+**Default:** `decoding="async"` (overridable). No default `loading` attribute. `<img>` with a placeholder gets
+`data-blur-placeholder=""`.
 
 **SVG passthrough:** `.svg` files render as plain `<img src="/_image/path.svg">` — no `<picture>`, no processing, no
 srcset, no blur. SVG URLs go through `route_prefix` (not raw source path), so the file is served from cache via
-`try_files` (public mode) or controller. No HMAC signature — no parameters to vary. ux-twig-component evaluates every
-`#[ExposeInTemplate]` method eagerly, so `getSources()` and `getFallbackSrc()` return early for SVG (`$svg` is computed
-once in `postMount()`) instead of signing URLs the SVG branch of the template never reads.
+`try_files` (public mode) or controller. No HMAC signature — no parameters to vary. The resolver returns early for
+SVG (no sources, no `sizes`, no placeholder) instead of signing URLs the SVG branch of the template never reads.
 
 **I/O during render (component `mount()`):**
 
@@ -553,7 +603,8 @@ and is rewritten. In-memory cache per request. Implements `ResetInterface` for F
 false) yields `''` (no placeholder) kept only in the in-memory cache — no `blur.txt` is written, so a source uploaded
 later is picked up on the next request.
 
-Rendered via CSS `background-image` + `filter: blur(20px)`, removed on `<img onload>`.
+Rendered via CSS `background-image` + `filter: blur(20px)`, removed on `<img onload>`; the data URI reaches the
+template only as a `Placeholder` (see Image attributes).
 
 ### Image metadata
 
@@ -745,6 +796,12 @@ the sole author.
   `pcntl_fork`, skipped when fork fails or without pcntl; a purge survives a file it cannot delete and does not count
   it),
   `SrcsetGenerator`,
+  `Placeholder` (type list, base64 body), `ImageAttributes` (JSON shape, `data-blur-placeholder` follows the
+  placeholder, withers), `ImageAttributesResolver` (no generator call without blur, SVG, sizes, argument checks),
+  `ImageAttributesExtension` (container-wired: decorator changes component and JSON alike, `image_attributes()`
+  message, `image_placeholder()`),
+  `ImageComponentSnapshotTest` (the HTML of 15 component cases pinned in `tests/Twig/Component/snapshots/`, rendered
+  like ux-twig-component does through `RendersImageComponent`; `UPDATE_SNAPSHOTS=1` rewrites them — review the diff),
   `ImageComponent` (per-format quality, map prop, broken source with `autoDimensions`/`scale-down` renders without
   height),
   `ImageUrlExtension`, `ImageUrlGenerator` (format gate, height/fit and `max_width` rules for width and height, SVG

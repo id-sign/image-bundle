@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace IdSign\ImageBundle\Twig\Component;
 
 use IdSign\ImageBundle\Cache\CachePathResolver;
-use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
 use IdSign\ImageBundle\Service\FormatNegotiator;
-use IdSign\ImageBundle\Service\ImageMetadataReader;
+use IdSign\ImageBundle\Service\ImageAttributes;
+use IdSign\ImageBundle\Service\ImageAttributesResolverInterface;
 use IdSign\ImageBundle\Service\QualityResolver;
-use IdSign\ImageBundle\Service\SrcsetGenerator;
 use IdSign\ImageBundle\Source\SourcePath;
 use Symfony\UX\TwigComponent\Attribute\AsTwigComponent;
 use Symfony\UX\TwigComponent\Attribute\ExposeInTemplate;
@@ -48,30 +47,20 @@ class ImageComponent
     public ?bool $lossless = null;
 
     private bool $svg = false;
-    private ?int $resolvedHeight = null;
-    private ?int $processingHeight = null;
-    private ?string $resolvedWatermark = null;
-    private bool $resolvedLossless = false;
+    private ?ImageAttributes $image = null;
 
     public function __construct(
-        private readonly SrcsetGenerator $srcsetGenerator,
-        private readonly CachePathResolver $cachePathResolver,
-        private readonly BlurPlaceholderGenerator $blurGenerator,
-        private readonly ImageMetadataReader $metadataReader,
+        private readonly ImageAttributesResolverInterface $attributesResolver,
         private readonly QualityResolver $qualityResolver,
-        /** @var list<string> */
-        private readonly array $formats,
-        private readonly string $routePrefix,
-        private readonly bool $blurEnabled,
-        private readonly bool $globalAutoDimensions,
-        private readonly ?string $defaultWatermark,
         private readonly int $maxWidth,
-        private readonly bool $globalLossless,
     ) {
     }
 
+    /**
+     * @param array<string, mixed> $data the attributes left after the props (ux-twig-component passes them in)
+     */
     #[PostMount]
-    public function postMount(): void
+    public function postMount(array $data = []): void
     {
         $this->src = SourcePath::normalize($this->src);
         $this->svg = SourcePath::isSvg($this->src);
@@ -88,32 +77,23 @@ class ImageComponent
         CachePathResolver::assertFit($this->fit, \sprintf('<twig:Image src="%s" />', $this->src));
         CachePathResolver::assertHeight($this->height, $this->maxWidth, \sprintf('<twig:Image src="%s" />', $this->src));
 
-        $this->resolvedWatermark = match (true) {
-            false === $this->watermark => null,
-            \is_string($this->watermark) => $this->watermark,
-            default => $this->defaultWatermark,
-        };
+        $this->image = $this->attributesResolver->resolve(
+            $this->src,
+            $this->width,
+            $this->height,
+            $this->fit,
+            $this->quality,
+            $this->watermark,
+            $this->lossless,
+            $this->autoDimensions,
+            // blur="false" never switched off blur.enabled; kept that way.
+            $this->blur ?: null,
+            self::sizesAttribute($data, $this->src),
+            \is_string($loading = self::attribute($data, 'loading')) ? $loading : null,
+        );
 
-        $this->resolvedLossless = $this->lossless ?? $this->globalLossless;
-
-        $calculateHeightFromSource = null === $this->height && ($this->autoDimensions ?? $this->globalAutoDimensions) && !$this->svg;
-
-        if ($calculateHeightFromSource) {
-            $this->resolvedHeight = $this->metadataReader->calculateHeight($this->src, $this->width);
-        } else {
-            $this->resolvedHeight = $this->height;
-        }
-
-        if ('scale-down' === $this->fit && !$this->svg) {
-            $sourceDimensions = $this->metadataReader->resolveScaleDownDimensions($this->src, $this->width, $this->resolvedHeight);
-
-            if (null !== $sourceDimensions) {
-                $this->width = $sourceDimensions['width'];
-                $this->resolvedHeight = $sourceDimensions['height'];
-            }
-        }
-
-        $this->processingHeight = null !== $this->fit ? $this->resolvedHeight : null;
+        // scale-down may have replaced the width with the source width; templates written for 0.5 read the prop.
+        $this->width = $this->image->width;
     }
 
     public function isSvg(): bool
@@ -121,10 +101,23 @@ class ImageComponent
         return $this->svg;
     }
 
+    /**
+     * Everything the template renders, from ImageAttributesResolverInterface.
+     */
+    #[ExposeInTemplate('image')]
+    public function getImage(): ImageAttributes
+    {
+        return $this->image ?? throw new \LogicException('The Image component is not mounted yet.');
+    }
+
+    /**
+     * The variables below are what the 0.5 template read; kept for application overrides of the template. They are
+     * read from getImage(), so a decorator of the resolver changes them too.
+     */
     #[ExposeInTemplate('resolvedHeight')]
     public function getResolvedHeight(): ?int
     {
-        return $this->resolvedHeight;
+        return $this->getImage()->height;
     }
 
     public function getFallbackFormat(): string
@@ -138,94 +131,66 @@ class ImageComponent
     #[ExposeInTemplate('sources')]
     public function getSources(): array
     {
-        // ux-twig-component evaluates every exposed method eagerly, also for the SVG branch of the
-        // template, which reads neither sources nor fallbackSrc — skip the signing work there.
-        if ($this->svg) {
-            return [];
-        }
-
-        $sources = [];
-
-        foreach ($this->formats as $format) {
-            $quality = $this->qualityResolver->resolve($format, $this->quality);
-            $srcset = $this->srcsetGenerator->generateSrcsetString(
-                $this->src,
-                $this->width,
-                $this->processingHeight,
-                $this->fit,
-                $quality,
-                $format,
-                $this->resolvedWatermark,
-                $this->resolvedLossless,
-            );
-
-            $mainPath = $this->cachePathResolver->resolve(
-                $this->src,
-                $this->width,
-                $this->processingHeight,
-                $this->fit,
-                $quality,
-                $format,
-                $this->resolvedWatermark,
-                $this->resolvedLossless,
-            );
-            $mainUrl = $this->routePrefix.'/'.CachePathResolver::encodeForUrl($mainPath);
-
-            if ('' !== $srcset) {
-                $srcset .= ', ';
-            }
-            $srcset .= $mainUrl.' '.$this->width.'w';
-
-            $sources[] = [
-                'type' => FormatNegotiator::getMimeType($format),
-                'srcset' => $srcset,
-            ];
-        }
-
-        return $sources;
+        return $this->getImage()->sources;
     }
 
     #[ExposeInTemplate('fallbackSrc')]
     public function getFallbackSrc(): string
     {
-        if ($this->svg) {
-            return '';
-        }
-
-        $fallbackFormat = $this->getFallbackFormat();
-        $cachePath = $this->cachePathResolver->resolve(
-            $this->src,
-            $this->width,
-            $this->processingHeight,
-            $this->fit,
-            $this->qualityResolver->resolve($fallbackFormat, $this->quality),
-            $fallbackFormat,
-            $this->resolvedWatermark,
-            $this->resolvedLossless,
-        );
-
-        return $this->routePrefix.'/'.CachePathResolver::encodeForUrl($cachePath);
+        return $this->svg ? '' : $this->getImage()->src;
     }
 
     #[ExposeInTemplate('svgSrc')]
     public function getSvgSrc(): string
     {
-        return $this->routePrefix.'/'.CachePathResolver::encodeForUrl($this->src);
+        return $this->svg ? $this->getImage()->src : '';
     }
 
     #[ExposeInTemplate('showBlur')]
     public function getShowBlur(): bool
     {
-        return !$this->svg && ($this->blur || $this->blurEnabled);
+        return $this->getImage()->hasPlaceholder();
     }
 
     #[ExposeInTemplate('blurDataUri')]
     public function getBlurDataUri(): ?string
     {
-        if (!$this->getShowBlur()) {
-            return null;
+        return $this->getImage()->placeholder?->getDataUri();
+    }
+
+    /**
+     * An attribute as ux-twig-component will render it: given directly, or inside the "attributes" key, which the
+     * factory unpacks only after postMount() (a direct one wins).
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function attribute(array $data, string $name): mixed
+    {
+        if (\array_key_exists($name, $data)) {
+            return $data[$name];
         }
 
-        return $this->blurGenerator->generate($this->src);
+        $attributes = $data['attributes'] ?? null;
+
+        return \is_array($attributes) ? $attributes[$name] ?? null : null;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function sizesAttribute(array $data, string $src): ?string
+    {
+        $sizes = self::attribute($data, 'sizes');
+
+        if ($sizes instanceof \Stringable) {
+            return (string) $sizes;
+        }
+
+        // 0.5 threw here too (ComponentAttributes::render() takes strings only); falling back to 100vw would hide it.
+        if (null !== $sizes && !\is_string($sizes)) {
+            throw new \InvalidArgumentException(\sprintf('The "sizes" attribute on <twig:Image src="%s" /> must be a string, %s given.', $src, get_debug_type($sizes)));
+        }
+
+        return $sizes;
     }
 }

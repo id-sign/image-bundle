@@ -82,7 +82,11 @@ class BlurPlaceholderGenerator implements ResetInterface
 
         $dataUri = (string) file_get_contents($path);
 
-        if (!str_starts_with($dataUri, 'data:image/')) {
+        // The check Placeholder::fromDataUri() runs at render time: a file that would fail it there (truncated,
+        // an unknown type) is a miss and gets rewritten, instead of an exception on every render.
+        try {
+            Placeholder::fromDataUri($dataUri);
+        } catch (\InvalidArgumentException) {
             $this->cacheStorage->delete($cachePath);
 
             return null;

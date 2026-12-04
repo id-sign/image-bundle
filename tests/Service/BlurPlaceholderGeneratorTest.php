@@ -8,6 +8,7 @@ use IdSign\ImageBundle\Cache\LocalFilesystemCacheStorage;
 use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
 use IdSign\ImageBundle\Service\SourceSizeValidator;
 use IdSign\ImageBundle\Source\LocalFilesystemSource;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class BlurPlaceholderGeneratorTest extends TestCase
@@ -89,10 +90,24 @@ class BlurPlaceholderGeneratorTest extends TestCase
         self::assertEqualsWithDelta([0, 200, 67], $imagick->exportImagePixels(5, 3, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 8);
     }
 
-    public function testEmptyBlurTxtIsTreatedAsMissAndRewritten(): void
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function invalidBlurTxtProvider(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'truncated mid-body' => ['data:image/jpeg;base64,/9j/4AAQSk'];
+        yield 'not a data URI' => ['<html>'];
+        // Passed the 0.5 check (prefix data:image/) but would throw in Placeholder::fromDataUri() on every render.
+        yield 'type outside the list' => ['data:image/bmp;base64,Qk0='];
+        yield 'quote in the body' => ['data:image/jpeg;base64,/9j/");x:url("'];
+    }
+
+    #[DataProvider('invalidBlurTxtProvider')]
+    public function testInvalidBlurTxtIsTreatedAsMissAndRewritten(string $content): void
     {
         mkdir($this->cacheDir.'/rotated.jpg', 0o775, true);
-        touch($this->cacheDir.'/rotated.jpg/blur.txt');
+        file_put_contents($this->cacheDir.'/rotated.jpg/blur.txt', $content);
         $generator = new BlurPlaceholderGenerator(
             new LocalFilesystemSource(__DIR__.'/../Fixtures'),
             new SourceSizeValidator(0),

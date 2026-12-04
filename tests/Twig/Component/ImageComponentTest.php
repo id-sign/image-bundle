@@ -7,7 +7,10 @@ namespace IdSign\ImageBundle\Tests\Twig\Component;
 use IdSign\ImageBundle\Cache\CachePathResolver;
 use IdSign\ImageBundle\Cache\LocalFilesystemCacheStorage;
 use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
+use IdSign\ImageBundle\Service\FormatNegotiator;
+use IdSign\ImageBundle\Service\ImageAttributesResolver;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
+use IdSign\ImageBundle\Service\ImageUrlGenerator;
 use IdSign\ImageBundle\Service\QualityResolver;
 use IdSign\ImageBundle\Service\SourceSizeValidator;
 use IdSign\ImageBundle\Service\SrcsetGenerator;
@@ -21,6 +24,45 @@ use Symfony\Component\PropertyAccess\PropertyAccess;
 class ImageComponentTest extends TestCase
 {
     private ImageMetadataReader&\PHPUnit\Framework\MockObject\MockObject $metadataReader;
+
+    /**
+     * The component with its 0.5 constructor arguments, which now configure ImageAttributesResolver.
+     *
+     * @param list<string> $formats
+     */
+    private static function component(
+        SrcsetGenerator $srcsetGenerator,
+        CachePathResolver $cachePathResolver,
+        BlurPlaceholderGenerator $blurGenerator,
+        ImageMetadataReader $metadataReader,
+        QualityResolver $qualityResolver,
+        array $formats,
+        string $routePrefix,
+        bool $blurEnabled,
+        bool $globalAutoDimensions,
+        ?string $defaultWatermark,
+        int $maxWidth,
+        bool $globalLossless,
+    ): ImageComponent {
+        return new ImageComponent(
+            new ImageAttributesResolver(
+                $srcsetGenerator,
+                $cachePathResolver,
+                $blurGenerator,
+                $metadataReader,
+                $qualityResolver,
+                new ImageUrlGenerator($cachePathResolver, new FormatNegotiator($formats), $qualityResolver, $routePrefix, $maxWidth),
+                $formats,
+                $routePrefix,
+                $blurEnabled,
+                $globalAutoDimensions,
+                $defaultWatermark,
+                $globalLossless,
+            ),
+            $qualityResolver,
+            $maxWidth,
+        );
+    }
 
     private function createComponent(bool $globalAutoDimensions = false): ImageComponent
     {
@@ -42,7 +84,7 @@ class ImageComponentTest extends TestCase
         $resolver = new CachePathResolver($signer);
         $srcsetGenerator = new SrcsetGenerator($resolver, [640, 750, 828, 1080, 1200, 1920, 2048, 3840], '/_image');
 
-        return new ImageComponent(
+        return self::component(
             $srcsetGenerator,
             $resolver,
             $this->createStub(BlurPlaceholderGenerator::class),
@@ -66,7 +108,7 @@ class ImageComponentTest extends TestCase
         $blurGenerator = $this->createStub(BlurPlaceholderGenerator::class);
         $this->metadataReader = $this->createMock(ImageMetadataReader::class);
 
-        return new ImageComponent(
+        return self::component(
             $srcsetGenerator,
             $resolver,
             $blurGenerator,
@@ -101,7 +143,7 @@ class ImageComponentTest extends TestCase
     {
         $cacheDir = sys_get_temp_dir().'/id_sign_image_component_broken_'.uniqid();
         $resolver = new CachePathResolver(new UrlSigner('test-secret'));
-        $component = new ImageComponent(
+        $component = self::component(
             new SrcsetGenerator($resolver, [640, 1080], '/_image'),
             $resolver,
             $this->createStub(BlurPlaceholderGenerator::class),
@@ -129,6 +171,21 @@ class ImageComponentTest extends TestCase
         self::assertNull($component->getResolvedHeight());
         self::assertSame(800, $component->width);
         self::assertDirectoryDoesNotExist($cacheDir, 'nothing is cached on disk');
+    }
+
+    /**
+     * 0.5 threw as well (ComponentAttributes::render() takes strings only); a silent 100vw would hide the mistake.
+     */
+    public function testNonStringSizesThrows(): void
+    {
+        $component = $this->createComponentWithStubs();
+        $component->src = 'uploads/photo.jpg';
+        $component->width = 800;
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The "sizes" attribute on <twig:Image src="uploads/photo.jpg" /> must be a string, array given.');
+
+        $component->postMount(['sizes' => ['50vw']]);
     }
 
     public function testPostMountThrowsWhenWidthIsZero(): void
@@ -326,7 +383,7 @@ class ImageComponentTest extends TestCase
         $resolver = new CachePathResolver($signer);
         $srcsetGenerator = new SrcsetGenerator($resolver, [640, 750, 828, 1080, 1200, 1920, 2048, 3840], '/_image');
 
-        $component = new ImageComponent(
+        $component = self::component(
             $srcsetGenerator,
             $resolver,
             $this->createStub(BlurPlaceholderGenerator::class),
@@ -358,7 +415,7 @@ class ImageComponentTest extends TestCase
         $resolver = new CachePathResolver($signer);
         $srcsetGenerator = new SrcsetGenerator($resolver, [640, 750, 828, 1080, 1200, 1920, 2048, 3840], '/_image');
 
-        $component = new ImageComponent(
+        $component = self::component(
             $srcsetGenerator,
             $resolver,
             $this->createStub(BlurPlaceholderGenerator::class),
@@ -391,7 +448,7 @@ class ImageComponentTest extends TestCase
         $resolver = new CachePathResolver($signer);
         $srcsetGenerator = new SrcsetGenerator($resolver, [640], '/_image');
 
-        $component = new ImageComponent(
+        $component = self::component(
             $srcsetGenerator,
             $resolver,
             $this->createStub(BlurPlaceholderGenerator::class),
@@ -407,6 +464,7 @@ class ImageComponentTest extends TestCase
         );
         $component->src = 'icons/logo.svg';
         $component->width = 120;
+        $component->postMount();
 
         self::assertSame('/_image/icons/logo.svg', $component->getSvgSrc());
     }
@@ -523,7 +581,7 @@ class ImageComponentTest extends TestCase
     {
         $cacheDir = sys_get_temp_dir().'/id_sign_image_component_test_'.uniqid();
         $resolver = new CachePathResolver(new UrlSigner('test-secret'));
-        $component = new ImageComponent(
+        $component = self::component(
             new SrcsetGenerator($resolver, [640, 1080], '/_image'),
             $resolver,
             $this->createStub(BlurPlaceholderGenerator::class),
@@ -560,7 +618,7 @@ class ImageComponentTest extends TestCase
         mkdir($cacheDir, 0o770, true);
         $source = new LocalFilesystemSource(__DIR__.'/../../Fixtures');
         $resolver = new CachePathResolver(new UrlSigner('test-secret'));
-        $component = new ImageComponent(
+        $component = self::component(
             new SrcsetGenerator($resolver, [640, 1080], '/_image'),
             $resolver,
             new BlurPlaceholderGenerator($source, new SourceSizeValidator(0), new LocalFilesystemCacheStorage($cacheDir, 3600, null, 0o770), 10, 30),
@@ -590,7 +648,7 @@ class ImageComponentTest extends TestCase
 
         self::assertSame(800, $component->width);
         self::assertNull($component->getResolvedHeight());
-        self::assertSame('', $blurDataUri);
+        self::assertNull($blurDataUri, 'no placeholder; 0.5 returned \'\', both are false in a template');
         self::assertSame([], $cacheEntries);
     }
 

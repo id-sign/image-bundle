@@ -22,6 +22,36 @@ MonologBundle). The warnings about ICC profiles that cannot be converted used to
 handler that lists channels explicitly (`channels: ['app']`) no longer receives them — add `id_sign_image` there, or
 route the channel on its own (README, Logging).
 
+### Templates and output
+
+- An `<img>` with a blur placeholder carries `data-blur-placeholder=""`, a hook for the application's scripts and CSS.
+- With a blur placeholder, a `sizes` attribute is no longer repeated on `<img>` (0.5 did it only in that case, as a
+  side effect; an `<img>` without `srcset` ignores it). It stays on every `<source>`.
+- `sizes` given inside the `attributes` key (`{{ component('Image', {…, attributes: {sizes: '50vw'}}) }}`) reaches
+  the `<source>` elements as before.
+- The component template renders from one new variable, `image` (`ImageAttributes`, see below). The variables of 0.5
+  — `sources`, `fallbackSrc`, `svgSrc`, `resolvedHeight`, `showBlur`, `blurDataUri` — are still passed for
+  applications that override `@IdSignImage/components/Image.html.twig`; they are read from `image`. `blurDataUri` is
+  `null` instead of `''` for an image without a placeholder (both are false in `{% if %}`), and `showBlur` is true
+  only when there is a placeholder — in 0.5 it was true whenever blur was asked for, also for a missing source. An
+  overridden template that should follow a decorator of the resolver for `sizes` and attributes too has to switch to
+  `image`.
+
+### PHP API
+
+- New: `ImageAttributesResolverInterface` (service alias, decoratable) with `ImageAttributes` and `Placeholder`, and
+  the Twig functions `image_attributes()` and `image_placeholder()` — README, "Image attributes outside the
+  component". Public API: breaking changes only with a minor version and an entry here.
+- `ImageComponent`'s constructor takes `(ImageAttributesResolverInterface, QualityResolver, int $maxWidth)`; the
+  configuration it used to receive goes to `ImageAttributesResolver`, and `postMount()` takes `array $data = []` (the
+  attributes left after the props). Only code that builds or extends the component is affected — a subclass that
+  overrides `postMount(): void` no longer matches the signature; decorate `ImageAttributesResolverInterface` instead.
+
+### Cache
+
+A `blur.txt` whose content is not a valid placeholder data URI (a type outside the list, a body that is not base64) is
+generated again on the next render instead of being rendered — the earlier check only looked for `data:image/`.
+
 ## From v0.4.0 or earlier
 
 ### Security

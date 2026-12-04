@@ -391,6 +391,26 @@ the server resizes by `width` and keeps the aspect ratio), an unservable `format
 map and, omitted, is the configured quality of the resulting format. `scale-down` keeps the requested `width` here (the
 component replaces it with the source dimensions).
 
+### Image attributes outside the component (`image_attributes()`)
+
+For images inserted by Alpine/client code, JSON APIs and CSS backgrounds. `ImageAttributesResolverInterface` decides
+`<source>`/`srcset`/`sizes`/placeholder for the component too; `image_attributes(src, width, …props, sizes, loading)`
+and `$resolver->resolve(…)` return `ImageAttributes` (`src`, `width`, `height`, `sizes`, `sources` [{type, srcset}],
+`placeholder` data URI or null, `attributes` incl. `decoding` and `data-blur-placeholder`), `JsonSerializable`.
+
+```twig
+<div x-data="{ image: {{ image_attributes(src, 640, autoDimensions: true, blur: true)|json_encode|e('html_attr') }} }">
+```
+
+- Client code sets the placeholder via `` el.style.backgroundImage = `url('${image.placeholder}')` ``, never by
+  concatenating style text, and sets every entry of `attributes` (`data-blur-placeholder` included) on `<img>`.
+- `image-set()` backgrounds: one width per format from `image_url(src, 1920, format: 'avif'|'webp'|'jpeg')` — it
+  selects by type and density, not width.
+- `image_placeholder(src)`: the placeholder alone (ignores `blur.enabled`), `null` for SVG/missing; prints as data URI.
+- App-wide output changes (a `sizes` rule, an extra attribute): decorate `ImageAttributesResolverInterface`
+  (`#[AsDecorator]`), use `withSizes()`/`withPlaceholder()`/`withAttribute()`. One decorator changes the component and
+  JSON alike; `image_placeholder()` bypasses it. Public API since 0.6.
+
 ### Programmatic invalidation
 
 ```php
@@ -407,7 +427,9 @@ Call it whenever a source image is replaced or deleted — cached variants are s
 
 See "From v0.5.0 or earlier" in the bundle's UPGRADE.md. In short: a broken source (unreadable header) with
 `autoDimensions` or `fit="scale-down"` no longer takes the page down with a 500 — it renders without `height` and is
-logged as a warning; warnings go to the Monolog channel `id_sign_image` (ICC-profile warnings used to go to `app`).
+logged as a warning; warnings go to the Monolog channel `id_sign_image` (ICC-profile warnings used to go to `app`);
+new `image_attributes()`/`image_placeholder()` and the decoratable `ImageAttributesResolverInterface`; `<img>` with a
+placeholder gets `data-blur-placeholder`; `ImageComponent`'s constructor changed (only matters when built by hand).
 
 ## Upgrading from v0.4.0 or earlier
 
