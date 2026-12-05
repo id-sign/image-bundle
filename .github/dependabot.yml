@@ -1,0 +1,13 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # A library without a committed composer.lock: a pull request only when a new release falls outside a constraint.
+  - package-ecosystem: composer
+    directory: /
+    versioning-strategy: increase-if-necessary
+    schedule:
+      interval: weekly

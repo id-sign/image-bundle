@@ -4,6 +4,12 @@
     "version": "0.6.0",
     "type": "symfony-bundle",
     "license": "MIT",
+    "homepage": "https://github.com/id-sign/image-bundle",
+    "support": {
+        "issues": "https://github.com/id-sign/image-bundle/issues",
+        "source": "https://github.com/id-sign/image-bundle",
+        "security": "https://github.com/id-sign/image-bundle/security/policy"
+    },
     "require": {
         "php": ">=8.2",
         "ext-imagick": "*",

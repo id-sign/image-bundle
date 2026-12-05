@@ -820,6 +820,8 @@ exhaustion. See [Security model](#security-model) below for the implications.
 
 ## Security model
 
+Report vulnerabilities privately through GitHub's private vulnerability reporting — see [SECURITY.md](SECURITY.md).
+
 The bundle's threat model treats every configured source directory (`sources`, default `%kernel.project_dir%/data`) as
 a **publicly accessible asset tree**. Any file under any of them can be fetched by anyone who knows or guesses the path:
 
