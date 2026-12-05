@@ -205,19 +205,37 @@ class ImagickProcessor implements ImageProcessorInterface
      */
     private function applyWatermark(\Imagick $imagick, WatermarkOptions $options): void
     {
-        $watermark = new \Imagick($options->path);
+        $watermark = new \Imagick();
 
         try {
+            // "[0]": the first frame, as for sources — a GIF/APNG/animated WebP would otherwise be decoded in full
+            // and its last frame composited.
+            $watermark->readImage($options->path.'[0]');
+            // Upright as displayed, like the sources: a quarter turn swaps the sides the box below limits.
+            ExifOrientation::autoRotate($watermark);
             $imgWidth = $imagick->getImageWidth();
             $imgHeight = $imagick->getImageHeight();
-            // A small output with a small percentage rounds to 0 px, and thumbnailImage(0, 0) throws "Invalid image
-            // geometry" — a 500 for every such variant. One pixel is what the watermark then honestly is.
-            $targetWidth = max(1, (int) round($imgWidth * $options->size / 100));
-            $watermark->thumbnailImage($targetWidth, 0);
+            // The margin is in output pixels, at most a quarter of the side: a small srcset candidate of a wide crop
+            // (320x67 with margin 40) would otherwise leave no room and the watermark would shrink to 1 px.
+            // Not below 0 either: a value from %env()% is not range-checked.
+            $marginX = max(0, min($options->margin, intdiv($imgWidth, 4)));
+            $marginY = max(0, min($options->margin, intdiv($imgHeight, 4)));
+            // size % of the output width, but inside the output with its margins: a square at size 40 on a 1600x400
+            // banner would be 640 px high and lose its top 250 px. bestfit keeps the watermark's aspect ratio and
+            // scales up as well as down. At least 1 px each: a small output with a small percentage rounds to 0, and
+            // thumbnailImage(0, 0) throws "Invalid image geometry" — a 500 for every such variant.
+            $boxWidth = max(1, min((int) round($imgWidth * $options->size / 100), $imgWidth - 2 * $marginX));
+            $boxHeight = max(1, $imgHeight - 2 * $marginY);
+            $watermark->thumbnailImage($boxWidth, $boxHeight, true);
             // A watermark exported in Display P3 or Adobe RGB is composited onto an sRGB image: convert it too.
             ColorProfile::normalizeToSrgb($watermark, $this->logger);
 
             if ($options->opacity < 100) {
+                // A watermark without an alpha channel (a JPEG, a PNG saved without one) has nothing to multiply and
+                // would be composited fully opaque: give it an opaque one first.
+                if (!$watermark->getImageAlphaChannel()) {
+                    $watermark->setImageAlphaChannel(\Imagick::ALPHACHANNEL_SET);
+                }
                 $watermark->evaluateImage(\Imagick::EVALUATE_MULTIPLY, $options->opacity / 100, \Imagick::CHANNEL_ALPHA);
             }
 
@@ -225,7 +243,7 @@ class ImagickProcessor implements ImageProcessorInterface
             $wmHeight = $watermark->getImageHeight();
 
             [$x, $y] = $this->calculateWatermarkPosition(
-                $imgWidth, $imgHeight, $wmWidth, $wmHeight, $options->position, $options->margin,
+                $imgWidth, $imgHeight, $wmWidth, $wmHeight, $options->position, $marginX, $marginY,
             );
 
             $imagick->compositeImage($watermark, \Imagick::COMPOSITE_OVER, $x, $y);
@@ -238,19 +256,19 @@ class ImagickProcessor implements ImageProcessorInterface
      * @return array{int, int}
      */
     private function calculateWatermarkPosition(
-        int $imgW, int $imgH, int $wmW, int $wmH, string $position, int $margin,
+        int $imgW, int $imgH, int $wmW, int $wmH, string $position, int $marginX, int $marginY,
     ): array {
         return match ($position) {
-            'top-left' => [$margin, $margin],
-            'top-center' => [(int) (($imgW - $wmW) / 2), $margin],
-            'top-right' => [$imgW - $wmW - $margin, $margin],
-            'center-left' => [$margin, (int) (($imgH - $wmH) / 2)],
+            'top-left' => [$marginX, $marginY],
+            'top-center' => [(int) (($imgW - $wmW) / 2), $marginY],
+            'top-right' => [$imgW - $wmW - $marginX, $marginY],
+            'center-left' => [$marginX, (int) (($imgH - $wmH) / 2)],
             'center' => [(int) (($imgW - $wmW) / 2), (int) (($imgH - $wmH) / 2)],
-            'center-right' => [$imgW - $wmW - $margin, (int) (($imgH - $wmH) / 2)],
-            'bottom-left' => [$margin, $imgH - $wmH - $margin],
-            'bottom-center' => [(int) (($imgW - $wmW) / 2), $imgH - $wmH - $margin],
-            'bottom-right' => [$imgW - $wmW - $margin, $imgH - $wmH - $margin],
-            default => [$imgW - $wmW - $margin, $imgH - $wmH - $margin],
+            'center-right' => [$imgW - $wmW - $marginX, (int) (($imgH - $wmH) / 2)],
+            'bottom-left' => [$marginX, $imgH - $wmH - $marginY],
+            'bottom-center' => [(int) (($imgW - $wmW) / 2), $imgH - $wmH - $marginY],
+            'bottom-right' => [$imgW - $wmW - $marginX, $imgH - $wmH - $marginY],
+            default => [$imgW - $wmW - $marginX, $imgH - $wmH - $marginY],
         };
     }
 
