@@ -211,8 +211,12 @@ class ImagickProcessor implements ImageProcessorInterface
             // "[0]": the first frame, as for sources — a GIF/APNG/animated WebP would otherwise be decoded in full
             // and its last frame composited.
             $watermark->readImage($options->path.'[0]');
-            // Upright as displayed, like the sources: a quarter turn swaps the sides the box below limits.
-            ExifOrientation::autoRotate($watermark);
+            // Adobe RGB from a camera without a profile (EXIF R03): tagged before thumbnailImage() drops the EXIF block.
+            ColorProfile::tagFromExif($watermark);
+            // Upright as displayed, like the sources, and rotated after the fit like them (a 90° turn of the small
+            // result instead of the decoded file); a quarter turn swaps the sides of the box below.
+            $orientation = $watermark->getImageOrientation();
+            $quarterTurn = ExifOrientation::isQuarterTurn($watermark);
             $imgWidth = $imagick->getImageWidth();
             $imgHeight = $imagick->getImageHeight();
             // The margin is in output pixels, at most a quarter of the side: a small srcset candidate of a wide crop
@@ -226,7 +230,10 @@ class ImagickProcessor implements ImageProcessorInterface
             // thumbnailImage(0, 0) throws "Invalid image geometry" — a 500 for every such variant.
             $boxWidth = max(1, min((int) round($imgWidth * $options->size / 100), $imgWidth - 2 * $marginX));
             $boxHeight = max(1, $imgHeight - 2 * $marginY);
-            $watermark->thumbnailImage($boxWidth, $boxHeight, true);
+            $quarterTurn
+                ? $watermark->thumbnailImage($boxHeight, $boxWidth, true)
+                : $watermark->thumbnailImage($boxWidth, $boxHeight, true);
+            ExifOrientation::applyOrientation($watermark, $orientation);
             // A watermark exported in Display P3 or Adobe RGB is composited onto an sRGB image: convert it too.
             ColorProfile::normalizeToSrgb($watermark, $this->logger);
 

@@ -365,6 +365,21 @@ class ImagickProcessorTest extends TestCase
         self::assertSame([0, 0, 30, 40], $this->darkBoundingBox(new \Imagick($output)));
     }
 
+    /**
+     * adobergb-r03.jpg (no profile, EXIF InteropIndex=R03) as a watermark: converted like a source, rgb(0,200,67).
+     */
+    public function testCameraAdobeRgbWatermarkIsConvertedToSrgb(): void
+    {
+        $output = $this->tmpPath('png');
+
+        $this->processor->process(
+            $this->whiteSource(100, 100), $output, 100, null, null, 'png', 80,
+            new WatermarkOptions(__DIR__.'/../Fixtures/adobergb-r03.jpg', 'top-left', 100, 50, 0),
+        );
+
+        self::assertEqualsWithDelta([0, 200, 67], (new \Imagick($output))->exportImagePixels(10, 10, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 3);
+    }
+
     private function whiteSource(int $width, int $height): string
     {
         $path = $this->tmpPath('png');

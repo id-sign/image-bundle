@@ -315,7 +315,9 @@ Caddyfile (`php_fastcgi` + `file_server`) serves the files; a dedicated `handle 
 (`mod_headers`): `<Location "/_image/">` with
 `Header always setifempty Cache-Control "public, max-age=31536000, immutable"` — the standard vhost redirects uncached
 variants to `/index.php`, so it never touches PHP's responses; `always setifempty` keeps them intact where PHP is
-reached without that redirect (`ProxyPassMatch`: without `always` a second `Cache-Control` is added).
+reached without that redirect (`ProxyPassMatch`: without `always` a second `Cache-Control` is added). With
+`mod_expires` for image types: `<If "%{THE_REQUEST} =~ m#^\S+ /_image/#"> ExpiresActive Off </If>` — it adds its own
+`max-age` to the files and to PHP's responses (a `<Location>` misses PHP after the internal redirect).
 
 **Controller:** Every request through PHP. Enables TTL-based invalidation and access control — with `cache.path` outside
 the document root (`%kernel.project_dir%/var/image-cache`): under `public/` the web server's `try_files` serves cached
@@ -510,8 +512,11 @@ own `bool $blur = false` passed on — make it `?bool $blur = null`) now switche
 `blur.enabled` is on (it was ignored); a watermark taller than the variant (wide crops,
 large `size`) is now scaled to fit inside it instead of being cut, `size` near 100 leaves the side margins, and a
 `margin` is capped at a quarter of the variant's side; `opacity` also applies to a watermark without alpha (JPEG),
-an animated watermark gives its first frame, EXIF orientation is applied; cached variants keep the old watermark
-until a purge.
+an animated watermark gives its first frame, EXIF orientation and an Adobe RGB camera tag are applied; cached
+variants keep the old watermark until `image:purge <src> --force` for the watermarked sources (a full purge also
+drops every placeholder — open busy pages once afterwards). Web server (public mode, recommended): add the caching
+header to cached files as in "Serve modes"; nginx switching to `^~ /_image/` must move the SVG headers into that block
+and drop the separate SVG regex location.
 
 ## Upgrading from v0.6.0 or earlier
 

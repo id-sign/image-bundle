@@ -572,7 +572,9 @@ further from the edge than in a large one; it is capped at a quarter of the side
 still gets a visible watermark.
 
 **Replacing the watermark image** changes no URL: finished variants keep the old watermark on disk, and in public mode
-browsers and CDNs keep them with `immutable` even after a purge. Put a new watermark under a new profile name.
+browsers and CDNs keep them with `immutable` even after a purge. Put a new watermark under a new profile name. A
+watermark file that is missing or unreadable at runtime answers 500 for every watermarked variant not cached yet (the
+build does not check it, the file may be mounted only at runtime) — deploy it with the application.
 
 **A watermark protects the image only when** the source is not reachable on its own (it does not lie in the public
 web directory) and no template, `image_url()` or `ImageUrlGenerator` call renders the same source with
@@ -700,6 +702,17 @@ With the standard vhost the request for a variant that is not cached yet is redi
 and the `<Location>` no longer applies to the response of PHP. `always setifempty` keeps the bundle's own header also
 where PHP is reached without that redirect (e.g. `ProxyPassMatch`): without `always`, `mod_headers` does not see the
 headers of a proxied response and adds a second `Cache-Control`.
+
+`mod_expires` (`ExpiresByType image/…`, e.g. from the h5bp rules) adds a `Cache-Control: max-age` of its own — to the
+cached files next to the one above, and to the responses of PHP as well, the controller-mode ones included. Switch it
+off for the image URLs; the condition on the original request line also covers PHP after the internal redirect, which
+a `<Location>` does not:
+
+```apache
+<If "%{THE_REQUEST} =~ m#^\S+ /_image/#">
+    ExpiresActive Off
+</If>
+```
 
 ### Controller mode
 
