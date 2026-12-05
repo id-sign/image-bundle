@@ -255,6 +255,151 @@ class ImagickProcessorTest extends TestCase
     }
 
     /**
+     * The watermark is sized by the output width, but must stay inside the output with its margins: by the width
+     * alone a square at size 40 on a 400x100 banner would be 160x160 and lose 70 px at the top (bottom-*) or 30 px at
+     * both ends (center-*). A margin is at most a quarter of the side, so a small output keeps a visible watermark.
+     * A black opaque watermark on a white source; its bounding box in the variant must be the whole scaled watermark.
+     *
+     * @param array{int, int}           $sourceSize
+     * @param array{int, int}           $watermarkSize
+     * @param array{int, int, int, int} $expectedBox   x, y, width, height
+     */
+    #[DataProvider('watermarksLargerThanTheOutput')]
+    public function testWatermarkStaysInsideTheOutput(array $sourceSize, array $watermarkSize, string $position, int $size, int $margin, array $expectedBox): void
+    {
+        $sourcePath = $this->tmpPath('png');
+        $source = new \Imagick();
+        $source->newImage($sourceSize[0], $sourceSize[1], 'white');
+        $source->setImageFormat('png');
+        $source->writeImage($sourcePath);
+        $source->clear();
+        $watermarkPath = $this->tmpPath('png');
+        $watermark = new \Imagick();
+        $watermark->newImage($watermarkSize[0], $watermarkSize[1], 'black');
+        $watermark->setImageFormat('png');
+        $watermark->writeImage($watermarkPath);
+        $watermark->clear();
+        $output = $this->tmpPath('png');
+
+        $this->processor->process(
+            $sourcePath, $output, $sourceSize[0], null, null, 'png', 80,
+            new WatermarkOptions($watermarkPath, $position, 100, $size, $margin),
+        );
+
+        self::assertSame($expectedBox, $this->darkBoundingBox(new \Imagick($output)));
+    }
+
+    /**
+     * @return iterable<string, array{array{int, int}, array{int, int}, string, int, int, array{int, int, int, int}}>
+     */
+    public static function watermarksLargerThanTheOutput(): iterable
+    {
+        // 400x100 output, margin 10: a 100x100 watermark at size 40 (160 px) fits the 80 px between the margins.
+        $x = ['left' => 10, 'center' => 160, 'right' => 310];
+        foreach (['top', 'center', 'bottom'] as $row) {
+            foreach ($x as $column => $left) {
+                $position = 'center' === $row && 'center' === $column ? 'center' : "{$row}-{$column}";
+                yield $position => [[400, 100], [100, 100], $position, 40, 10, [$left, 10, 80, 80]];
+            }
+        }
+        // size 100 with a margin: the width between the margins, not the full width (a 3:1 watermark on 100x300).
+        yield 'size 100 keeps the side margins' => [[100, 300], [300, 100], 'top-left', 100, 10, [10, 10, 80, 27]];
+        // A 320x67 candidate of a wide crop with margin 40: the vertical margin is capped at 16 (a quarter of 67), the
+        // watermark gets 35 px instead of the 1 px that 67 - 2 x 40 would leave.
+        yield 'margin capped at a quarter of the side' => [[320, 67], [100, 100], 'bottom-right', 20, 40, [245, 16, 35, 35]];
+        // A negative margin (from %env()%, not range-checked) counts as 0, it would enlarge the box past the output.
+        yield 'negative margin counts as 0' => [[400, 100], [100, 100], 'bottom-right', 40, -20, [300, 0, 100, 100]];
+    }
+
+    /**
+     * A JPEG watermark has no alpha channel: opacity must still apply (evaluateImage() on a missing alpha channel did
+     * nothing, the watermark was composited fully opaque). Black at 50 % over white is mid-grey.
+     */
+    public function testOpacityAppliesToAWatermarkWithoutAlpha(): void
+    {
+        $watermarkPath = $this->tmpPath('jpg');
+        $watermark = new \Imagick();
+        $watermark->newImage(20, 20, 'black');
+        $watermark->setImageFormat('jpeg');
+        $watermark->writeImage($watermarkPath);
+        $watermark->clear();
+        $output = $this->tmpPath('png');
+
+        $this->processor->process(
+            $this->whiteSource(100, 100), $output, 100, null, null, 'png', 80,
+            new WatermarkOptions($watermarkPath, 'top-left', 50, 50, 0),
+        );
+
+        self::assertEqualsWithDelta([128, 128, 128], (new \Imagick($output))->exportImagePixels(10, 10, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 3);
+    }
+
+    /**
+     * frames.gif: 60x40 red first frame, 1x1 blue last frame. new \Imagick($path) left the iterator on the last frame,
+     * so the watermark was blue; it must be the first frame, as for sources.
+     */
+    public function testMultiFrameWatermarkUsesTheFirstFrame(): void
+    {
+        $output = $this->tmpPath('png');
+
+        $this->processor->process(
+            $this->whiteSource(100, 100), $output, 100, null, null, 'png', 80,
+            new WatermarkOptions(__DIR__.'/../Fixtures/frames.gif', 'top-left', 100, 60, 0),
+        );
+
+        self::assertEqualsWithDelta([255, 0, 0], (new \Imagick($output))->exportImagePixels(5, 5, 1, 1, 'RGB', \Imagick::PIXEL_CHAR), 3);
+    }
+
+    /**
+     * rotated.jpg is stored 40x30 with EXIF Orientation=6 and displayed 30x40: the watermark is fitted and composited
+     * upright, like a source (stored orientation: 30x23 at size 15 of 200 px).
+     */
+    public function testWatermarkFollowsItsExifOrientation(): void
+    {
+        $output = $this->tmpPath('png');
+
+        $this->processor->process(
+            $this->whiteSource(200, 200), $output, 200, null, null, 'png', 80,
+            new WatermarkOptions(__DIR__.'/../Fixtures/rotated.jpg', 'top-left', 100, 15, 0),
+        );
+
+        self::assertSame([0, 0, 30, 40], $this->darkBoundingBox(new \Imagick($output)));
+    }
+
+    private function whiteSource(int $width, int $height): string
+    {
+        $path = $this->tmpPath('png');
+        $source = new \Imagick();
+        $source->newImage($width, $height, 'white');
+        $source->setImageFormat('png');
+        $source->writeImage($path);
+        $source->clear();
+
+        return $path;
+    }
+
+    /**
+     * @return array{int, int, int, int} x, y, width and height of the pixels with a channel below mid-grey
+     */
+    private function darkBoundingBox(\Imagick $image): array
+    {
+        $width = $image->getImageWidth();
+        $pixels = array_chunk($image->exportImagePixels(0, 0, $width, $image->getImageHeight(), 'RGB', \Imagick::PIXEL_CHAR), 3);
+        $minX = $minY = \PHP_INT_MAX;
+        $maxX = $maxY = -1;
+        foreach ($pixels as $i => $rgb) {
+            if (min($rgb) < 128) {
+                $minX = min($minX, $i % $width);
+                $maxX = max($maxX, $i % $width);
+                $minY = min($minY, intdiv($i, $width));
+                $maxY = max($maxY, intdiv($i, $width));
+            }
+        }
+        $image->clear();
+
+        return [$minX, $minY, $maxX - $minX + 1, $maxY - $minY + 1];
+    }
+
+    /**
      * adobergb-r03.jpg has no profile but EXIF InteropIndex=R03 (a DCF camera in Adobe RGB mode): the variant must
      * carry the sRGB values rgb(0,200,67) for the stored rgb(100,199,80). The tag is read before the fit, because
      * thumbnailImage() drops the EXIF block.

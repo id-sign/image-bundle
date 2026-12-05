@@ -4,6 +4,24 @@ What an application has to check or change when it upgrades `id-sign/image-bundl
 section covers an upgrade from the named version or an earlier one — read every section between your version and the
 one you upgrade to.
 
+## From v0.6.1 or earlier
+
+### Cache: watermarks larger than the output
+
+A watermark is now kept inside the output with its margins. It was sized by the output width alone, so on a wide
+variant (a `fit="cover"` banner) a watermark taller than the variant lost its top, or for `center-*` its top and
+bottom. Two more changes follow from it: with `size` near 100 the watermark is now narrower by the two side margins,
+and a `margin` is capped at a quarter of the variant's side (it pushed the watermark out of small variants). The
+watermark image itself is read like a source now: `opacity` also applies to one without an alpha channel (a JPEG was
+composited fully opaque), an animated one contributes its first frame (it was the last), and its EXIF orientation is
+applied.
+
+Variants already cached keep the old watermark until they are re-encoded — their URLs do not change, so one srcset can
+mix both. If a profile is affected (a large `size`, a tall watermark image, wide crops, a `margin` above a quarter of
+the smallest variant's side, a JPEG, animated or EXIF-rotated watermark image), purge the watermarked variants:
+`php bin/console image:purge --force`, or `image:purge <src> --force` per source. In public mode browsers and CDNs keep
+the old variants (`immutable`) until they expire.
+
 ## From v0.6.0 or earlier
 
 ### Security: caching headers in controller mode

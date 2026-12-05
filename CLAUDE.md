@@ -501,8 +501,19 @@ and emit a byte-identical encoder-default file for every quality value. Setting 
 
 Applied after resize and the sRGB conversion, before strip/format conversion; the watermark itself goes through
 `ColorProfile::normalizeToSrgb()` after its `thumbnailImage()`, so a Display P3 PNG from Figma keeps its colours.
-The watermark width is `size` % of the output width, at least 1 px: below 50 (`size` × width) it rounded to 0 and
-`thumbnailImage(0, 0)` threw "Invalid image geometry" — a 500 for every such variant (2 % of a 24 px breakpoint).
+The watermark is fitted (`thumbnailImage(…, true)`, bestfit, aspect ratio kept, up- and downscaling) into a box of
+`size` % of the output width, capped at the width minus both margins, and the height minus both margins — by the width
+alone a square at `size: 40` on a 1600×400 banner would be 640 px high and lose 250 px off the top. Each side at least
+1 px: below 50 (`size` × width) the width rounds to 0, and `thumbnailImage(0, 0)` throws "Invalid image geometry" — a
+500 for every such variant (2 % of a 24 px breakpoint). `margin` is in output pixels, not scaled with the width, and
+capped per axis at a quarter of the side (the box and the position use the capped value): a 320×67 candidate of a wide
+crop with `margin: 40` would leave a 1 px box — a validly signed URL with no visible watermark. A negative margin (an
+`%env()%` value is not range-checked) counts as 0. The watermark file is decoded on every encode (one variant per
+request, so a per-request memo would not help); the README says to keep it no larger than the largest variant needs. It
+is read like a source: `path[0]` (the first frame of a GIF/APNG/animated WebP, not the last the iterator stops on),
+upright by its EXIF orientation (`ExifOrientation::autoRotate()`, before the fit — a quarter turn swaps the sides the
+box limits). `opacity` multiplies the alpha channel, so a watermark without one (JPEG) gets an opaque one first
+(`ALPHACHANNEL_SET`); without it `opacity` would do nothing.
 Uses `Imagick::compositeImage()` with manually calculated x/y
 position (not `setGravity()`, which has PHPStan type issues with Imagick enum constants).
 
@@ -533,7 +544,11 @@ within 0…0o7777 (`-1` has every bit set and passed the owner check as 0o7777) 
 string `"0660"` are the usual mistakes; from `%env(int:…)%` the mode is decimal (432, 504), which the docs say.
 
 Watermark profile name is part of the cache path (`_wm-{profile}` suffix) and HMAC signature. Same image with different
-watermark profiles = different cached files.
+watermark profiles = different cached files. The watermark file is not: replacing it changes no URL, so finished
+variants keep the old watermark (public mode: in browsers and CDNs with `immutable` even after a purge) — the docs say
+to use a new profile name. No hash of the file in the payload: it would change every watermarked URL on upgrade and
+on each replacement, and old URLs in e-mails and share caches would answer 403 (the objection to signing the format,
+see Quality per format).
 
 ### Image attributes (`ImageAttributesResolverInterface`)
 
@@ -988,7 +1003,9 @@ the sole author.
   passthrough, quality resolved per negotiated format),
   `ImagickProcessor`
   (AVIF/WebP quality + AVIF lossless regression — skips when no AVIF encoder; + srcset breakpoint width; a watermark
-  narrower than 1 px),
+  narrower than 1 px; a watermark taller than the output stays inside it with its margins, all 9 positions; the
+  margin capped at a quarter of the side, a negative one counts as 0; opacity on a JPEG watermark, the first frame
+  of a GIF watermark, a watermark's EXIF orientation),
   `ImageMetadataReader` (scale-down fit, EXIF orientation, broken source → `0×0`, warning, nothing cached),
   `BlurPlaceholderGenerator` (bitmap dimensions by the longer side and EXIF orientation, 1200×1, sRGB from P3/Adobe
   RGB, 4:4:4, edge colour, transparency per fixture, `blur.transparent`, cache key, broken header/body) —

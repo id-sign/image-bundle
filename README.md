@@ -92,8 +92,8 @@ id_sign_image:
             path: '%kernel.project_dir%/data/watermark.png'  # Absolute path to watermark image (PNG with transparency)
             position: 'bottom-right'  # top-left, top-center, top-right, center-left, center, center-right, bottom-left, bottom-center, bottom-right
             opacity: 50               # 0-100
-            size: 20                  # Watermark width as percentage of output image width, 1-100
-            margin: 10                # Margin from edge in pixels, at least 0
+            size: 20                  # Watermark width as percentage of output image width, 1-100 (see below)
+            margin: 10                # Margin from edge in pixels of the output variant, ≥ 0 (see below)
         # Define additional profiles as needed:
         # client_logo:
         #     path: '%kernel.project_dir%/data/client-logo.png'
@@ -559,6 +559,22 @@ its own image, position, opacity, size, and margin.
 Each watermark profile produces a separate cached file with a distinct URL, so the same image can exist with different
 watermarks or without one.
 
+**Size and margin.** The watermark keeps its aspect ratio and is `size` % of the output width, but never larger than the
+output minus `margin` on each side — a square at `size: 40` on a 1600×400 banner becomes 380×380, not 640×640. It is
+scaled up as well as down: make the watermark image at least as wide as it gets in the largest variant, a smaller one
+is enlarged and blurs — and no larger than that, it is decoded on every encode of a watermarked variant. `margin` is in
+pixels of the output variant and the same at every width, so in a small srcset candidate the watermark sits relatively
+further from the edge than in a large one; it is capped at a quarter of the side, so a small candidate of a wide crop
+still gets a visible watermark.
+
+**Replacing the watermark image** changes no URL: finished variants keep the old watermark on disk, and in public mode
+browsers and CDNs keep them with `immutable` even after a purge. Put a new watermark under a new profile name.
+
+**A watermark protects the image only when** the source is not reachable on its own (it does not lie in the public
+web directory) and no template, `image_url()` or `ImageUrlGenerator` call renders the same source with
+`:watermark="false"` or another profile — such a variant has its own validly signed URL. The signature only keeps a
+visitor from removing the watermark by editing the URL (without `_wm-…` it answers 403).
+
 ### `lossless`
 
 Switches the encoder into its lossless mode for formats that support it. Useful for screenshots, diagrams, UI assets,
@@ -923,6 +939,7 @@ a **publicly accessible asset tree**. Any file under any of them can be fetched 
   public as soon as you render it anywhere with `<twig:Image>` or `image_url()`.
 - **SVG files** — no signature is required. Any `.svg` file under any source directory is readable by anyone who knows
   or guesses the path (`/_image/@reference/anything.svg`).
+- **Watermarks** — protect an image only under the conditions in [`watermark`](#watermark).
 
 ### What this means for your project
 

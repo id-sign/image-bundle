@@ -219,8 +219,8 @@ id_sign_image:
             path: '%kernel.project_dir%/data/watermark.png'   # absolute
             position: 'bottom-right'    # 9 positions: top-left, top-center, top-right, center-left, center, center-right, bottom-left, bottom-center, bottom-right
             opacity: 50
-            size: 20                    # % of output image width, 1-100
-            margin: 10                  # pixels from edge, ≥ 0
+            size: 20                    # % of output width, 1-100; fits the output minus margins; scales up too
+            margin: 10                  # pixels of the output variant, ≥ 0; at most a quarter of its side
     auto_dimensions: false
     lossless: false                 # true lossless encoding (webp/avif only, ignored for jpeg/png)
     max_width: 4096                 # reject a width or an explicit height above this
@@ -501,6 +501,14 @@ $cacheStorage->deleteBySource('uploads/2024');        // everything below a dire
 ```
 
 Call it whenever a source image is replaced or deleted — cached variants are served without consulting the source.
+
+## Upgrading from v0.6.1 or earlier
+
+See "From v0.6.1 or earlier" in the bundle's UPGRADE.md. In short: a watermark taller than the variant (wide crops,
+large `size`) is now scaled to fit inside it instead of being cut, `size` near 100 leaves the side margins, and a
+`margin` is capped at a quarter of the variant's side; `opacity` also applies to a watermark without alpha (JPEG),
+an animated watermark gives its first frame, EXIF orientation is applied; cached variants keep the old watermark
+until a purge.
 
 ## Upgrading from v0.6.0 or earlier
 
