@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace IdSign\ImageBundle\Tests\DependencyInjection;
 
+use IdSign\ImageBundle\Controller\ImageController;
 use IdSign\ImageBundle\DependencyInjection\IdSignImageExtension;
 use IdSign\ImageBundle\Service\BlurPlaceholderGenerator;
 use IdSign\ImageBundle\Service\ImageMetadataReader;
@@ -612,6 +613,17 @@ class IdSignImageExtensionTest extends TestCase
         foreach ([ImagickProcessor::class, 'id_sign_image.placeholder_generator.default', PlaceholderCache::class, ImageMetadataReader::class, ImageUsageChecker::class] as $id) {
             self::assertSame([['channel' => 'id_sign_image']], $container->getDefinition($id)->getTag('monolog.logger'), $id);
         }
+    }
+
+    /**
+     * The controller decides Cache-Control by the serve mode (private, no-cache in controller mode).
+     */
+    public function testControllerGetsServeMode(): void
+    {
+        $container = $this->load(['serve_mode' => 'controller']);
+        $definition = $container->getDefinition(ImageController::class);
+
+        self::assertSame('controller', $container->getParameterBag()->resolveValue($definition->getArgument('$serveMode')));
     }
 
     public function testCompiledContainerWiresNamedSourceBehindTheInterfaceAlias(): void

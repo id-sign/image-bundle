@@ -227,7 +227,7 @@ id_sign_image:
     max_source_pixels: 64000000     # 64 MP (width × height from the header); 0 disables the check
     file_permissions: 0o660         # owner rw (null = umask); YAML reads 0660 as a string; from env decimal (432)
     directory_permissions: 0o770    # cache directories, owner rwx
-    serve_mode: 'public'
+    serve_mode: 'public'            # 'controller' whenever cache.path is outside the document root
     route_prefix: '/_image'         # leading "/", no trailing "/"; the route and default cache.path follow it; a %parameter% works, %env()% does not
 ```
 
@@ -308,6 +308,15 @@ security headers and re-adds them with `add_header`, FrankenPHP and Apache keep 
 In both modes a cached variant is served without consulting the source, so deleting a source file does not remove its
 variants. Call `deleteBySource()` or `image:purge <src> --force` when a source is deleted; in controller mode the
 variants also expire with `cache.ttl`.
+
+Caching headers: controller mode answers `Cache-Control: private, no-cache` + `Last-Modified` — the browser asks on
+every view (the firewall decides each time, revoked access and logout apply at once), an unchanged variant is a 304,
+no CDN or reverse proxy stores a protected image (stateless firewalls included). Public mode: `public,
+max-age=31536000, immutable` from PHP (first request), the web server's headers after that. The bundle picks them by
+`serve_mode`, so a cache outside `public/` needs `serve_mode: controller`. Controller mode for `cache.ttl` only, with
+no access control: a `kernel.response` listener on route `id_sign_image` (200/304) that removes `no-cache`, calls
+`setPublic()` and sets a `max-age` lets the CDN cache it (README "Shared caches and CDN") — only while nothing uses
+the session on that route (Symfony's session listener makes the response private again).
 
 ## URL security
 
@@ -479,6 +488,14 @@ $cacheStorage->deleteBySource('uploads/2024');        // everything below a dire
 ```
 
 Call it whenever a source image is replaced or deleted — cached variants are served without consulting the source.
+
+## Upgrading from v0.6.0 or earlier
+
+See "From v0.6.0 or earlier" in the bundle's UPGRADE.md. In short: controller mode answers `Cache-Control: private,
+no-cache` (304 while the variant is unchanged) instead of `public, max-age=31536000, immutable` — a CDN no longer
+stores the images (a listener restores `public` where there is no access control), browsers revalidate every view;
+`serve_mode` now matters at runtime, so a cache outside `public/` with `serve_mode` left at `public` keeps the old
+public headers; `ImageController` has a new constructor argument `$serveMode`.
 
 ## Upgrading from v0.5.0 or earlier
 
