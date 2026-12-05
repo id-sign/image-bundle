@@ -290,7 +290,7 @@ class ImageComponentTest extends TestCase
         $component->src = 'uploads/photo.jpg';
         $component->width = 800;
 
-        $this->metadataReader->method('calculateHeight')
+        $this->metadataReader->expects($this->once())->method('calculateHeight')
             ->with('uploads/photo.jpg', 800)
             ->willReturn(600);
 
@@ -319,7 +319,7 @@ class ImageComponentTest extends TestCase
         $component->width = 800;
         $component->autoDimensions = true;
 
-        $this->metadataReader->method('calculateHeight')
+        $this->metadataReader->expects($this->once())->method('calculateHeight')
             ->with('uploads/photo.jpg', 800)
             ->willReturn(600);
 
