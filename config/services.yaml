@@ -142,4 +142,6 @@ services:
 
     # Controller
     IdSign\ImageBundle\Controller\ImageController:
+        arguments:
+            $serveMode: '%id_sign_image.serve_mode%'
         tags: ['controller.service_arguments']

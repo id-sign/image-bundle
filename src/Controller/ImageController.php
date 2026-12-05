@@ -31,16 +31,17 @@ class ImageController
         private readonly WatermarkRegistry $watermarkRegistry,
         private readonly SourceSizeValidator $sourceSizeValidator,
         private readonly FormatNegotiator $formatNegotiator,
+        private readonly string $serveMode,
     ) {
     }
 
     public function __invoke(Request $request, string $path): Response
     {
         if (SourcePath::isSvg($path)) {
-            return $this->serveSvg($path);
+            return $this->serveSvg($request, $path);
         }
 
-        return $this->serveRaster($path);
+        return $this->serveRaster($request, $path);
     }
 
     /**
@@ -49,7 +50,7 @@ class ImageController
      * or image:purge / deleteBySource() removes it — exactly what public mode does, where try_files never
      * consults the source either.
      */
-    private function serveSvg(string $src): Response
+    private function serveSvg(Request $request, string $src): Response
     {
         if (!$this->cacheStorage->has($src)) {
             if (!$this->imageSource->exists($src)) {
@@ -71,7 +72,7 @@ class ImageController
             });
         }
 
-        $response = $this->buildResponse($src, 'image/svg+xml');
+        $response = $this->buildResponse($request, $src, 'image/svg+xml');
         // An SVG can carry <script>; loaded as a document from the application's origin it would run there. The
         // sandbox blocks that, nosniff keeps the type as sent. Covers controller mode and the first (uncached)
         // response in public mode; public-mode cache hits never reach PHP, so the web server adds the same there.
@@ -81,7 +82,7 @@ class ImageController
         return $response;
     }
 
-    private function serveRaster(string $path): Response
+    private function serveRaster(Request $request, string $path): Response
     {
         $params = $this->cachePathResolver->parse($path);
         if (null === $params) {
@@ -133,7 +134,7 @@ class ImageController
             }
         }
 
-        return $this->buildResponse($path, FormatNegotiator::getMimeType($params['format']));
+        return $this->buildResponse($request, $path, FormatNegotiator::getMimeType($params['format']));
     }
 
     private function sourceTooLarge(): JsonResponse
@@ -141,14 +142,26 @@ class ImageController
         return new JsonResponse(['error' => 'Source image exceeds the configured size limits.'], Response::HTTP_REQUEST_ENTITY_TOO_LARGE);
     }
 
-    private function buildResponse(string $cachePath, string $mimeType): Response
+    private function buildResponse(Request $request, string $cachePath, string $mimeType): Response
     {
         $response = new BinaryFileResponse($this->cacheStorage->getAbsolutePath($cachePath));
         // Explicit: the format is known, and guessing (BinaryFileResponse::prepare() → File::getMimeType()) needs
         // symfony/mime, which the bundle does not require, and sniffs the content — an SVG that starts like HTML
         // would be sent as text/html.
         $response->headers->set('Content-Type', $mimeType);
-        $response->headers->set('Cache-Control', 'public, max-age=31536000, immutable');
+        if ('controller' === $this->serveMode) {
+            // Controller mode is the one for access control. "private": nothing else marks the response as private when
+            // the firewall is stateless (token, HTTP Basic, API key), and with "public" a CDN would store a protected
+            // image and hand it to anyone who has the URL. "no-cache": the browser asks on every view, so the firewall
+            // decides every time — revoked access and a logout take effect at once — and an unchanged variant costs a
+            // 304 (Last-Modified from BinaryFileResponse; a variant re-encoded after the TTL gets a new one).
+            $response->headers->set('Cache-Control', 'private, no-cache');
+            // The firewall has run by now. prepare() sends no file for the emptied 304, X-Accel/X-Sendfile included.
+            $response->isNotModified($request);
+        } else {
+            // Public mode: PHP answers only the first request of a variant, the web server serves the file after it.
+            $response->headers->set('Cache-Control', 'public, max-age=31536000, immutable');
+        }
         $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_INLINE);
 
         return $response;

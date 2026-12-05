@@ -4,6 +4,32 @@ What an application has to check or change when it upgrades `id-sign/image-bundl
 section covers an upgrade from the named version or an earlier one — read every section between your version and the
 one you upgrade to.
 
+## From v0.6.0 or earlier
+
+### Security: caching headers in controller mode
+
+Controller mode — the one for access-controlled images — answered `Cache-Control: public, max-age=31536000,
+immutable`. With a firewall that uses the session Symfony rewrote it to `private`, but a stateless one (a token, HTTP
+Basic, an API key) left it public, so a CDN or reverse proxy in front of the application could store a protected image
+and serve it to anyone with the URL. Controller mode now answers `Cache-Control: private, no-cache` and `304 Not
+Modified` while the variant is unchanged.
+
+- **A CDN in front of controller mode no longer caches the images.** If you use controller mode for `cache.ttl` only,
+  with no access control on the image route, a response listener can put `public` back — README, "Shared caches and
+  CDN". If your CDN caches everything regardless of `Cache-Control`, exclude the image route for protected images.
+  Purge the CDN once if it may already hold protected images.
+- **Browsers ask on every view**, so the firewall decides every time: revoked access and a logout take effect at
+  once. An unchanged variant costs a 304 without the file. With a session firewall that is cheaper than before
+  (Symfony turned the response into `private, max-age=0` and every view was a full 200); with a stateless one it
+  replaces a year in the browser cache — the hole this fixes. A variant re-encoded after the TTL (a replaced source, a
+  changed watermark) now reaches the browser. Responses already in a browser cache keep the old `immutable` header
+  until they expire.
+- **`serve_mode` now matters at runtime.** It used to change nothing in the bundle's code; the headers now follow it.
+  A cache outside the document root with `serve_mode` left at its default `public` keeps the old public headers — set
+  `serve_mode: controller`.
+- `ImageController` has a new constructor argument, `$serveMode` (wired in `services.yaml`); only a service
+  definition of your own that builds the controller needs it.
+
 ## From v0.5.0 or earlier
 
 ### Bug fixes

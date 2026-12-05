@@ -8,7 +8,7 @@
 
 Symfony bundle providing a `<twig:Image>` component that generates `<picture>` tags with optimized images — automatic
 resize, client-side format selection (AVIF/WebP via `<source>` elements), responsive `srcset`, optional blur
-placeholder, named watermark profiles, HMAC-signed URLs, and aggressive HTTP cache headers.
+placeholder, named watermark profiles, HMAC-signed URLs, and aggressive HTTP cache headers in public mode.
 
 ## Design principles
 
@@ -327,10 +327,26 @@ configured file permissions (needed because `tempnam()` creates files with `0600
   on first request per variant. TTL config has no effect.
 - **`controller`:** Every request goes through PHP. Enables TTL-based invalidation — `has()` checks `@filemtime()` (a purge may remove the file after `is_file()`: a miss)
   against configured TTL. `ttl: 0` makes every variant stale at once, so each request re-encodes: kept on purpose for
-  debugging watermark/processing changes (they do not change the URL); the response stays `immutable`, so it only
-  reaches a browser with its cache disabled. Negative values fail the build. Use for access-controlled images — with
-  `cache.path` outside the document root: under `public/` the web server's `try_files` serves a cached variant without
-  PHP and the firewall never runs.
+  debugging watermark/processing changes (they do not change the URL); each re-encode gets a new `Last-Modified`. Negative
+  values fail the build. Use for access-controlled images — with `cache.path` outside the document root: under
+  `public/` the web server's `try_files` serves a cached variant without PHP and the firewall never runs.
+
+**Caching headers** (`ImageController::buildResponse()`, the only place `serve_mode` is read at runtime): `public`
+mode sends `public, max-age=31536000, immutable` (PHP answers the first request of a variant only); `controller` mode
+sends `private, no-cache` and answers 304 through `isNotModified()` against the `Last-Modified` of
+`BinaryFileResponse` (the firewall has run by then; `prepare()` sends no file for the empty 304, X-Accel included).
+`private`: Symfony's `AbstractSessionListener` makes a response private only when the request used the session; with
+a stateless firewall (token, HTTP Basic, API key) a `public` response would let a CDN store a protected image for
+anyone with the URL. `no-cache` instead of a `max-age`: the browser asks on every view, so revoked access or a logout
+on a shared computer applies at once, and `cache.ttl` stays the server cache's setting alone; an unchanged variant
+costs a 304. A variant re-encoded after the TTL has a new `Last-Modified` and reaches the browser. With a session the
+listener turns the header into `max-age=0, must-revalidate, no-cache, private` — the same behaviour. The mode comes
+from `serve_mode`, not from where `cache.path` lies (the bundle does not know the document root): a cache outside
+`public/` with `serve_mode: public` gets the public headers — the README says to set `controller`. Applications that
+use controller mode for the TTL only and want a CDN put `public` and a `max-age` back with a response listener (README
+"Shared caches and CDN"; it works only while nothing uses the session on the image route); no config key — the
+decision is in PHP. Next.js has no such case: its optimizer never forwards request headers and sends protected sources
+to `unoptimized`.
 
 In both modes a cached variant is served without consulting the source: `try_files` cannot, and the controller checks
 the cache before `ImageSourceInterface::exists()`, so a warm hit costs no source I/O (one `stat()` locally, a
@@ -840,7 +856,7 @@ attribute only: CSS `img { width: auto }` (some CMS themes) leaves it at 300×15
 2. Cache miss: `ImageSourceInterface::exists()` — source check → 404 if missing
 3. `SourceSizeValidator::assertFits()` (`max_source_bytes`) → 413; copy source to temp file → `writeLocked()` to cache
 4. `BinaryFileResponse` with `Content-Type: image/svg+xml`, `Content-Security-Policy: sandbox`,
-   `X-Content-Type-Options: nosniff` and immutable cache headers
+   `X-Content-Type-Options: nosniff` and the caching headers of the serve mode (see Two serve modes)
 
 No HMAC, no Imagick processing. The two security headers cost nothing and cover controller mode and the first (uncached)
 response in public mode; public-mode cache hits never reach PHP, so the web server adds the same headers there (README
@@ -866,7 +882,8 @@ nothing is sniffed from the content.
 7. Process via `ImagickProcessor` to temp file → `writeLocked()` to cache; `SourceTooLargeException`
    (`max_source_bytes` before the read, `max_source_pixels` from the header ping, all frames) → 413, nothing cached
 8. `BinaryFileResponse` with an explicit `Content-Type` (`FormatNegotiator::getMimeType()`; guessing would need
-   `symfony/mime`, which the bundle does not require) and `Cache-Control: public, max-age=31536000, immutable`
+   `symfony/mime`, which the bundle does not require) and the caching headers of the serve mode (public mode
+   `public, max-age=31536000, immutable`, controller mode `private, no-cache` and 304 while unchanged)
 
 ### Logging
 
@@ -972,7 +989,9 @@ the sole author.
   custom generator gets transparent sources, missing source and both limits never reach the generator, broken header
   in memory until fixed, broken body cached, foreign exception passes, invalid cache content regenerated, settings
   switch → new files, key validation)
-- Functional test: `ImageController` — cache hit/miss, invalid path (400), invalid signature (403), missing source (
+- Functional test: `ImageController` — caching headers per serve mode (controller: `private, no-cache`, 304 with an
+  unchanged `If-Modified-Since`, 200 after a re-encode, SVG too; public: immutable also on a conditional request),
+  cache hit/miss, invalid path (400), invalid signature (403), missing source (
   404), source above `max_source_pixels`/`max_source_bytes` (413, nothing cached), cached variant of a deleted source
   still served (cache before source, raster and SVG), avif/webp format
   generation, watermark processing, SVG passthrough (+ `sandbox`/`nosniff` headers), named sources
@@ -1032,7 +1051,7 @@ id_sign_image:
     max_source_pixels: 64000000         # 64 MP, width × height from the header before decoding, 0 disables
     file_permissions: 0o660             # owner rw; null = use umask default (YAML: 0660 is a string)
     directory_permissions: 0o770        # owner rwx
-    serve_mode: 'public'                # 'public' or 'controller'
+    serve_mode: 'public'                # 'public' or 'controller'; picks Cache-Control (controller: private, no-cache)
     route_prefix: '/_image'             # leading "/", no trailing "/"; route path and default cache.path follow it
 ```
 

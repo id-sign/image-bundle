@@ -35,7 +35,7 @@ class ImageControllerTest extends TestCase
         $this->controller = $this->createController(new SourceSizeValidator(0));
     }
 
-    private function createController(SourceSizeValidator $sizeValidator): ImageController
+    private function createController(SourceSizeValidator $sizeValidator, string $serveMode = 'public'): ImageController
     {
         return new ImageController(
             new ImagickProcessor($sizeValidator),
@@ -46,6 +46,7 @@ class ImageControllerTest extends TestCase
             new WatermarkRegistry([]),
             $sizeValidator,
             new FormatNegotiator(['avif', 'webp']),
+            $serveMode,
         );
     }
 
@@ -104,6 +105,80 @@ class ImageControllerTest extends TestCase
 
         self::assertInstanceOf(BinaryFileResponse::class, $response);
         self::assertSame(200, $response->getStatusCode());
+    }
+
+    public function testControllerModeResponseIsPrivateAndRevalidated(): void
+    {
+        $controller = $this->createController(new SourceSizeValidator(0), 'controller');
+        $path = $this->cachePathResolver->resolve('test.jpg', 64, 48, 'cover', 80, 'jpeg');
+
+        $response = $controller(Request::create('/_image/'.$path), $path);
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('no-cache, private', $response->headers->get('Cache-Control'));
+        self::assertNotNull($response->getLastModified());
+    }
+
+    public function testControllerModeAnswers304WhileTheVariantIsUnchanged(): void
+    {
+        $controller = $this->createController(new SourceSizeValidator(0), 'controller');
+        $path = $this->cachePathResolver->resolve('test.jpg', 64, 48, 'cover', 80, 'jpeg');
+        $lastModified = $controller(Request::create('/_image/'.$path), $path)->headers->get('Last-Modified');
+        self::assertIsString($lastModified);
+
+        $request = Request::create('/_image/'.$path, server: ['HTTP_IF_MODIFIED_SINCE' => $lastModified]);
+        $response = $controller($request, $path);
+        $response->prepare($request);
+
+        self::assertSame(304, $response->getStatusCode());
+        self::assertSame('no-cache, private', $response->headers->get('Cache-Control'));
+        ob_start();
+        $response->sendContent();
+        self::assertSame('', ob_get_clean());
+    }
+
+    public function testControllerModeAnswers200ForAVariantReEncodedSince(): void
+    {
+        $controller = $this->createController(new SourceSizeValidator(0), 'controller');
+        $path = $this->cachePathResolver->resolve('test.jpg', 64, 48, 'cover', 80, 'jpeg');
+        $lastModified = $controller(Request::create('/_image/'.$path), $path)->headers->get('Last-Modified');
+        self::assertIsString($lastModified);
+        // What a re-encode after the TTL does to the file.
+        touch($this->cacheDir.'/'.$path, time() + 60);
+        clearstatcache();
+
+        $response = $controller(Request::create('/_image/'.$path, server: ['HTTP_IF_MODIFIED_SINCE' => $lastModified]), $path);
+
+        self::assertSame(200, $response->getStatusCode());
+    }
+
+    public function testControllerModeSvgIsPrivateAndRevalidated(): void
+    {
+        $controller = $this->createController(new SourceSizeValidator(0), 'controller');
+
+        $response = $controller(Request::create('/_image/logo.svg'), 'logo.svg');
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('no-cache, private', $response->headers->get('Cache-Control'));
+        self::assertSame('sandbox', $response->headers->get('Content-Security-Policy'));
+        self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+
+        $lastModified = $response->headers->get('Last-Modified');
+        self::assertIsString($lastModified);
+        $response = $controller(Request::create('/_image/logo.svg', server: ['HTTP_IF_MODIFIED_SINCE' => $lastModified]), 'logo.svg');
+        self::assertSame(304, $response->getStatusCode());
+    }
+
+    public function testPublicModeKeepsImmutableHeadersOnAConditionalRequest(): void
+    {
+        $path = $this->cachePathResolver->resolve('test.jpg', 64, 48, 'cover', 80, 'jpeg');
+        $lastModified = ($this->controller)(Request::create('/_image/'.$path), $path)->headers->get('Last-Modified');
+        self::assertIsString($lastModified);
+
+        $response = ($this->controller)(Request::create('/_image/'.$path, server: ['HTTP_IF_MODIFIED_SINCE' => $lastModified]), $path);
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('immutable, max-age=31536000, public', $response->headers->get('Cache-Control'));
     }
 
     public function testInvalidPathReturns400(): void
@@ -304,6 +379,7 @@ class ImageControllerTest extends TestCase
             $registry,
             $sizeValidator,
             new FormatNegotiator(['avif', 'webp']),
+            'public',
         );
 
         $path = $resolver->resolve('test.jpg', 64, 48, 'cover', 80, 'jpeg', 'test');
@@ -443,6 +519,7 @@ class ImageControllerTest extends TestCase
             new WatermarkRegistry([]),
             $sizeValidator,
             new FormatNegotiator(['avif', 'webp']),
+            'public',
         );
 
         return [$controller, $referenceDir];

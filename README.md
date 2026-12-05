@@ -118,7 +118,7 @@ id_sign_image:
     directory_permissions: 0o770  # the owner needs rwx
 
     # 'public' = web server serves cached files directly (try_files)
-    # 'controller' = every request goes through PHP (enables TTL-based invalidation)
+    # 'controller' = every request goes through PHP (TTL-based invalidation, access control); private, no-cache
     serve_mode: 'public'
 
     # URL prefix of every image URL: starts with "/", no trailing "/". The route and the default cache.path follow it —
@@ -638,7 +638,8 @@ request to PHP (its built-in `try_files {path} {path}/index.php index.php`), and
 ### Controller mode
 
 Every image request goes through PHP. Enables TTL-based cache invalidation -- expired variants are regenerated on the
-next request. Use this when you need access control or TTL-based refresh.
+next request. Use this when you need access control or TTL-based refresh. Set `serve_mode: controller` whenever the
+cache is outside the document root — the bundle picks the caching headers by it (see below).
 
 For access control, move `cache.path` out of the document root. With the default (`%kernel.project_dir%/public` plus
 `route_prefix`) a standard Symfony vhost (`try_files $uri /index.php$is_args$args`) serves an already cached variant
@@ -648,6 +649,13 @@ firewall never sees the request.
 In both modes a cached variant is served without consulting the source, so deleting a source file does not remove its
 variants: call `deleteBySource()` or `image:purge <src> --force` when a source is deleted (see
 [Cache management](#cache-management)). In controller mode the variants then expire with `cache.ttl` at the latest.
+
+Responses in controller mode are `Cache-Control: private, no-cache` with `Last-Modified`: the browser asks on every
+view, so the firewall decides every time — revoked access and a logout take effect at once — and an unchanged variant
+costs a `304 Not Modified` without the file. A variant re-encoded after `cache.ttl` has a new `Last-Modified` and
+reaches the browser. No shared cache — a CDN, a reverse proxy — stores the responses (see
+[Shared caches and CDN](#shared-caches-and-cdn)). Public mode sends `public, max-age=31536000, immutable` from PHP, for
+the first request of a variant; the web server's headers apply to the static file after it.
 
 ```yaml
 id_sign_image:
@@ -707,6 +715,44 @@ involved. The same happens in controller mode while `cache.path` stays under the
 `try_files` finds the cached variant and serves it without PHP. Controller mode with the cache outside `public/` is
 what makes the firewall see every request.
 
+#### Shared caches and CDN
+
+A cache between the browser and the application must not keep a protected image either: it would hand it to anyone
+who has the URL, without asking the firewall. Controller mode therefore answers `Cache-Control: private` — whatever
+the firewall is, with a session or stateless (a token, HTTP Basic, an API key). Do not override it with a CDN rule
+that caches regardless of `Cache-Control` ("cache everything") for the image route.
+
+An application that uses controller mode only for `cache.ttl`, with no access control in front of the route, can put
+the responses back into the CDN with a response listener:
+
+```php
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\HttpKernel\Event\ResponseEvent;
+
+#[AsEventListener]
+final class PublicImageCacheListener
+{
+    public function __invoke(ResponseEvent $event): void
+    {
+        $response = $event->getResponse();
+        // Only for an image route without access control — see above.
+        if ('id_sign_image' !== $event->getRequest()->attributes->get('_route')
+            || !($response->isSuccessful() || 304 === $response->getStatusCode())) {
+            return;
+        }
+
+        $response->headers->removeCacheControlDirective('no-cache');
+        $response->setPublic();
+        $response->setMaxAge(86400); // how long the CDN serves a variant without asking; a re-encoded one after that
+    }
+}
+```
+
+Keep the image route out of anything that uses the session — a stateful firewall (give `^/_image` a firewall with
+`security: false`), a listener that reads the locale from the session. Symfony's session listener turns a response
+to a request that used the session back into `private, max-age=0`, after this listener; the images then silently
+miss the CDN.
+
 ### Handing cached files to the web server (X-Accel-Redirect / X-Sendfile)
 
 In controller mode PHP streams every cached file through Symfony's `BinaryFileResponse`. With `X-Accel-Redirect`
@@ -745,7 +791,7 @@ clients. The bundle needs no configuration for this — it is the standard `Bina
    ```
 
    with, at `http` level, `map $uri $image_svg_csp { ~*\.svg$ "sandbox"; default ""; }`. nginx keeps `Content-Type`
-   and `Cache-Control` from the PHP response, so the `immutable` caching headers survive, but it drops the rest —
+   and `Cache-Control` from the PHP response, so the caching headers survive, but it drops the rest —
    including the SVG security headers the controller sets (see
    [Webserver hardening for SVG](#webserver-hardening-for-svg)), hence the two `add_header` lines. FrankenPHP and
    Apache below keep every header of the PHP response and need nothing extra.
