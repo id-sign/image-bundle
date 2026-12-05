@@ -63,6 +63,9 @@ class ImageComponentSnapshotTest extends TestCase
         yield 'blur' => [['src' => 'test.jpg', 'width' => 640, 'blur' => true, 'alt' => '']];
         yield 'blur-style' => [['src' => 'test.jpg', 'width' => 640, 'blur' => true, 'style' => 'border:0', 'alt' => '']];
         yield 'blur-global' => [['src' => 'test.jpg', 'width' => 640, 'alt' => ''], ['blurEnabled' => true]];
+        // :blur="false" switches blur.enabled off for one image; blur="false" is the string "false", i.e. true.
+        yield 'blur-false-over-global' => [['src' => 'test.jpg', 'width' => 640, 'blur' => false, 'alt' => ''], ['blurEnabled' => true]];
+        yield 'blur-string-false' => [['src' => 'test.jpg', 'width' => 640, 'blur' => 'false', 'alt' => ''], ['blurEnabled' => true]];
         // 0.5 also put sizes on <img> here (ComponentAttributes::without() resets what render() marked); harmless, an
         // <img> without srcset ignores sizes. UPGRADE lists it.
         yield 'blur-sizes' => [['src' => 'test.jpg', 'width' => 640, 'blur' => true, 'sizes' => '50vw', 'alt' => '']];

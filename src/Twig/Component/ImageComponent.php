@@ -21,7 +21,8 @@ class ImageComponent
     public int $width = 0;
     public ?int $height = null;
     public ?string $fit = null;
-    public bool $blur = false;
+    /** Null = blur.enabled; :blur="false" switches it off for this image. */
+    public ?bool $blur = null;
 
     /**
      * Output quality 1-100: an int for every format, or a map of format => quality for the formats it names
@@ -90,8 +91,7 @@ class ImageComponent
             $this->watermark,
             $this->lossless,
             $this->autoDimensions,
-            // blur="false" never switched off blur.enabled; kept that way.
-            $this->blur ?: null,
+            $this->blur,
             $sizes,
             $loading,
         );

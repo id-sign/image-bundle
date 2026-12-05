@@ -77,7 +77,7 @@ id_sign_image:
 
     # Blur placeholder
     blur:
-        enabled: false          # Global default, can be overridden per component
+        enabled: false          # Global default; per image `blur` / `:blur="false"`
         size: 10                # Longer side of the placeholder sample in pixels, 1-64 (inlined into every page)
         quality: 90             # JPEG quality of the placeholder; below 90 the codec blocks show as blotches
         transparent: false      # true: placeholders for transparent sources too — needs your own script, see `blur`
@@ -242,7 +242,7 @@ still images, the animation is lost. (The source limits still count every frame,
 | `width`          | int           | yes      | Intrinsic image width in px (not display size) — required, see below         |
 | `height`         | int           | no       | Display height, 1…`max_width` (auto-calculated if `auto_dimensions` enabled) |
 | `fit`            | string        | no       | Resize mode: `cover`, `contain`, or `scale-down`                             |
-| `blur`           | bool          | no       | Show blur placeholder (overrides global setting)                             |
+| `blur`           | bool          | no       | Blur placeholder; `:blur="false"` switches off `blur.enabled` for this image |
 | `quality`        | int\|map      | no       | Output quality 1-100, or a `{format: quality}` map (see [`quality`](#quality)) |
 | `autoDimensions` | bool          | no       | Auto-calculate height from aspect ratio (overrides global `auto_dimensions`) |
 | `watermark`      | string\|false | no       | Watermark profile name, `false` to disable, omit for global default          |
@@ -429,6 +429,10 @@ No CSS `filter`, no `onload`, no JavaScript: the browser stretches the bitmap as
 covers it once loaded. The background stays under the image. A `style` you give is appended. `<img>` with a placeholder
 carries `data-blur-placeholder` (without one it does not) — a hook for your scripts and CSS, which should not rely on
 the inline `style`.
+
+`blur` (a bare attribute) asks for a placeholder, `:blur="false"` switches off `blur.enabled` for one image; omitted,
+the configuration decides. Write `false` as an expression: `blur="false"` without the colon is the string `"false"`,
+which counts as `true`.
 
 - **No placeholder** for a missing source (the image URL answers 404), one above the source limits, one that cannot be
   read (logged as a warning; a failure after the header — a damaged body, a resource limit — is cached as `broken`

@@ -662,6 +662,63 @@ class ImageComponentTest extends TestCase
         self::assertSame([], $cacheEntries);
     }
 
+    /**
+     * With blur.enabled the prop decides per image: :blur="false" switches the placeholder off, null keeps the
+     * configuration. A bool prop with `?: null` turned false into "configuration", so blur could not be switched off.
+     */
+    #[DataProvider('blurPropOverGlobalBlur')]
+    public function testBlurPropOverridesGlobalBlur(?bool $blur, int $expectedGenerations): void
+    {
+        $cacheDir = sys_get_temp_dir().'/id_sign_image_component_blur_'.uniqid();
+        mkdir($cacheDir, 0o770, true);
+        $generator = $this->createMock(PlaceholderGeneratorInterface::class);
+        $generator->method('getCacheKey')->willReturn('test');
+        $generator->expects($this->exactly($expectedGenerations))->method('generate')->willReturn(null);
+        $resolver = new CachePathResolver(new UrlSigner('test-secret'));
+        $component = self::component(
+            new SrcsetGenerator($resolver, [640, 1080], '/_image'),
+            $resolver,
+            $generator,
+            $this->createStub(ImageMetadataReader::class),
+            new QualityResolver(80),
+            ['webp'],
+            '/_image',
+            true,
+            false,
+            null,
+            4096,
+            false,
+            $cacheDir,
+        );
+        $component->src = 'test.jpg';
+        $component->width = 100;
+        $component->blur = $blur;
+
+        try {
+            $component->postMount();
+        } finally {
+            foreach (glob($cacheDir.'/test.jpg/*') ?: [] as $file) {
+                unlink($file);
+            }
+            if (is_dir($cacheDir.'/test.jpg')) {
+                rmdir($cacheDir.'/test.jpg');
+            }
+            rmdir($cacheDir);
+        }
+
+        self::assertNull($component->getImage()->placeholder);
+    }
+
+    /**
+     * @return iterable<string, array{?bool, int}>
+     */
+    public static function blurPropOverGlobalBlur(): iterable
+    {
+        yield ':blur="false" switches it off' => [false, 0];
+        yield 'omitted follows blur.enabled' => [null, 1];
+        yield ':blur="true"' => [true, 1];
+    }
+
     public function testOtherFitDoesNotResolveScaleDownDimensions(): void
     {
         $component = $this->createComponent();

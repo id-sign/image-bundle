@@ -590,9 +590,9 @@ gain fields.
   `sizes` throws, as `ComponentAttributes::render()` did in 0.5. `sizes` goes to
   every `<source>` and to `<img>` (see Srcset generation for the default).
 - **Placeholder only on request:** `resolve()` calls the generator only when `blur` (or `blur.enabled`) asks for it —
-  ux-twig-component evaluates every exposed method eagerly, so this must be decided in the resolver. `blur="false"`
-  on the component still cannot switch off `blur.enabled` (the prop is a plain bool, kept as in 0.5); the resolver's
-  `$blur = false` can.
+  ux-twig-component evaluates every exposed method eagerly, so this must be decided in the resolver. The prop is
+  `?bool` like `lossless`/`autoDimensions` and goes to the resolver unchanged: null follows `blur.enabled`,
+  `:blur="false"` switches it off for one image (`blur="false"` is a string and counts as `true`).
 - `image_placeholder(src)` reads `PlaceholderCache` directly (whatever `blur.enabled` says) and does not pass through
   the resolver's decorator; a global placeholder change belongs in the generator, which applies everywhere.
 - `image` is the only template variable besides the props (`this` for `isSvg()`); the 0.5 variables (`sources`,
@@ -605,7 +605,7 @@ gain fields.
 `ImageComponent` is a `symfony/ux-twig-component` class component with `#[AsTwigComponent]`. It validates the props
 and delegates everything else to `ImageAttributesResolverInterface` (see above); the template reads `image`.
 
-**Props:** `src`, `width`, `height` (optional), `fit` (optional), `blur` (optional bool), `quality` (optional
+**Props:** `src`, `width`, `height` (optional), `fit` (optional), `blur` (optional bool|null), `quality` (optional
 int|map format => int, see Quality per format), `autoDimensions` (optional bool|null), `watermark` (optional
 string|false|null), `lossless` (optional bool|null)
 
