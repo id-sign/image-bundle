@@ -1,0 +1,25 @@
+name: Security audit
+
+on:
+  pull_request: ~
+  push:
+    branches: [main]
+  # Advisories appear between releases; a weekly run reports them without a code change.
+  schedule:
+    - cron: '17 5 * * 1'
+
+jobs:
+  composer-audit:
+    name: Composer audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: imagick
+      # No composer.lock in the repository: install resolves the newest versions the constraints allow, which is what an
+      # application gets. Composer already refuses versions with an advisory during the update; the audit fails on an
+      # advisory without a fixed version in range and on abandoned packages.
+      - run: composer install --no-progress
+      - run: composer audit

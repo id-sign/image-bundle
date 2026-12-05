@@ -929,6 +929,11 @@ purge — goes into `UPGRADE.md`, one `## From vX.Y.Z or earlier` section per re
 (security, configuration, routing, templates/API, cache, PHP API). README only links to it; the skill keeps a short
 summary per release that points to the matching section.
 
+`SECURITY.md` says how to report a vulnerability (GitHub private vulnerability reporting) and what is in scope; its
+scope list names the bundle's guarantees (signature, source and cache confinement, access control in controller mode,
+SVG, size limits) and changes when one of them does. CI runs `composer audit` (`.github/workflows/audit.yaml`, also
+weekly) and Dependabot watches the GitHub Actions and the `composer.json` constraints.
+
 ## Code quality
 
 **IMPORTANT:** Before every commit, all three checks must pass — PHP CS Fixer, PHPStan, and PHPUnit. These are enforced
