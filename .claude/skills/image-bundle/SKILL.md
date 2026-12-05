@@ -35,7 +35,7 @@ are passed through unsigned and unprocessed.
 | `width`          | int           | yes      | Intrinsic image width in px (not display size) — see "Picking width" below                     |
 | `height`         | int           | no       | HTML attribute only (CLS prevention) — NOT used for processing unless `fit` is set; 1…`max_width` |
 | `fit`            | string        | no       | `cover` (center crop), `contain`, or `scale-down` (anything else throws) — needed for `height` to affect processing |
-| `blur`           | bool          | no       | Inline blur placeholder                                                                        |
+| `blur`           | bool          | no       | Inline blur placeholder; `:blur="false"` off despite `blur.enabled`, omitted = config          |
 | `quality`        | int\|map      | no       | 1-100 for every format, or `:quality="{avif: 70, webp: 90}"` for the named formats (see below) |
 | `autoDimensions` | bool          | no       | Auto-calculate height from aspect ratio (overrides global config)                              |
 | `watermark`      | string\|false | no       | Profile name, `false` to disable, omit for global default                                      |
@@ -170,7 +170,8 @@ SVG files render as plain `<img>` — no processing, no `<picture>`. Served via 
 
 Blurred on the server (sample of `blur.size` px on the longer side → Gaussian 4× → blur → JPEG q90 4:4:4) and inlined
 as `background-image` in `<img style>` with `cover`/`center`/`content-box`; `<img>` gets `data-blur-placeholder`. No CSS
-`filter`, no `onload`, no JS — the placeholder stays under the image, the opaque image covers it.
+`filter`, no `onload`, no JS — the placeholder stays under the image, the opaque image covers it. `:blur="false"`
+switches off `blur.enabled` for one image (`blur="false"` is the string, i.e. `true`).
 
 - None for a missing, unreadable (warning in the log) or oversized source, SVG, and by default a source with
   transparent pixels (it would show through). `blur.transparent: true` gives them one — the app must then remove the
@@ -504,7 +505,9 @@ Call it whenever a source image is replaced or deleted — cached variants are s
 
 ## Upgrading from v0.6.1 or earlier
 
-See "From v0.6.1 or earlier" in the bundle's UPGRADE.md. In short: a watermark taller than the variant (wide crops,
+See "From v0.6.1 or earlier" in the bundle's UPGRADE.md. In short: a false `blur` (`:blur="false"`, also a wrapper's
+own `bool $blur = false` passed on — make it `?bool $blur = null`) now switches the placeholder off when
+`blur.enabled` is on (it was ignored); a watermark taller than the variant (wide crops,
 large `size`) is now scaled to fit inside it instead of being cut, `size` near 100 leaves the side margins, and a
 `margin` is capped at a quarter of the variant's side; `opacity` also applies to a watermark without alpha (JPEG),
 an animated watermark gives its first frame, EXIF orientation is applied; cached variants keep the old watermark

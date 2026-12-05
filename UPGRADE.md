@@ -6,6 +6,15 @@ one you upgrade to.
 
 ## From v0.6.1 or earlier
 
+### Templates: `:blur="false"`
+
+With `blur.enabled: true`, a false value of `blur` on `<twig:Image>` now switches the placeholder off for that image;
+it was ignored and the placeholder rendered anyway. That covers `:blur="false"` and every other false-like value —
+`:blur="0"`, `blur=""` — and, the case to look for, a wrapper component that passes its own `bool $blur = false` on
+(`:blur="blur"`): every image rendered through it loses its placeholder. Make such a prop `?bool $blur = null` (null
+follows the configuration) or leave it out. `blur="false"` without the colon is the string `"false"` and still means
+`true`.
+
 ### Cache: watermarks larger than the output
 
 A watermark is now kept inside the output with its margins. It was sized by the output width alone, so on a wide
