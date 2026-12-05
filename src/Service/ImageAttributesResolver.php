@@ -39,7 +39,7 @@ final class ImageAttributesResolver implements ImageAttributesResolverInterface
      * loading="lazy" images, and their UA rule `img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size;
      * contain-intrinsic-size: 300px 150px }` takes the aspect ratio from width/height alone — a height that is only a
      * hint (no fit; contain or a larger scale-down source with a given height) would squash or distort the image.
-     * Browsers without sizes="auto" (Safari) use the 100vw after the comma. Not with a single candidate (a width below
+     * Browsers without sizes="auto" use the 100vw after the comma. Not with a single candidate (a width below
      * the smallest device_sizes entry, or formats: []): there is nothing to pick, only the UA rule to risk.
      */
     private static function defaultSizes(?string $loading, bool $ratioKnown, bool $severalCandidates): string
