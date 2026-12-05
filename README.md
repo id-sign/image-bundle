@@ -606,21 +606,54 @@ default is `false`.
 Cached images are stored at a path matching the URL. The web server serves them directly via `try_files`, PHP is only
 called on the first request per variant.
 
-Nginx example (the fallback is the `/index.php` front controller of the standard Symfony vhost):
+PHP sends `Cache-Control: public, max-age=31536000, immutable` with the first response of a variant only. Every later
+request gets the file from the web server, with the web server's headers: without the configuration below only
+`ETag` and `Last-Modified`, so browsers guess how long the file stays fresh and keep asking again. A variant URL is
+meant to keep its content (a replaced source goes under a new name, see
+[Writing and replacing source files](#writing-and-replacing-source-files)), so the web server should send the same
+header.
+
+Nginx (the fallback is the `/index.php` front controller of the standard Symfony vhost):
 
 ```nginx
-location /_image/ {
+# http level
+map $uri $image_svg_csp { ~*\.svg$ "sandbox"; default ""; }
+
+# server level
+location ^~ /_image/ {
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy $image_svg_csp always;  # "sandbox" for .svg, empty = not sent otherwise
     try_files $uri /index.php$is_args$args;
 }
 ```
 
-A regex `location` for image extensions — the usual block that sets long `expires` for assets — takes precedence over
-this prefix location: give it the same `try_files $uri /index.php$is_args$args;`, or every variant that is not cached
-yet answers 404 and is never generated.
+- `^~` stops nginx from checking regex locations, which otherwise take precedence over a prefix location. The usual
+  block that sets long `expires` for image extensions would take the request: without the `try_files` fallback every
+  variant that is not cached yet answers 404 and is never generated, with it the cached files get that block's
+  `expires` instead of `immutable`. For the same reason a separate `location ~* \.svg$` under `/_image/` never
+  applies — the SVG security headers (see [Webserver hardening for SVG](#webserver-hardening-for-svg)) belong in this
+  block, the `map` limits the `Content-Security-Policy` to SVG.
+- The `add_header` lines apply to the static file only. The response of PHP after `try_files` — the first one of a
+  variant included — comes from the PHP location with the bundle's headers, so nothing is sent twice.
+- `add_header` always adds the header: do not put `expires` into the same location, it would send a second
+  `Cache-Control`.
+- An `add_header` in a location cancels every `add_header` of the `server` block for it: repeat the security headers
+  you set there (HSTS and others) in this block.
 
-Caddy: the standard Symfony Caddyfile (`php_fastcgi` plus `file_server`) needs nothing extra — `php_fastcgi` tries the
-file first and `file_server` serves it. A dedicated block needs its own `file_server`: `php_fastcgi` does not serve
-static files, and `handle` blocks exclude each other, so without it every cached image answers an empty 200.
+Caddy: the standard Symfony Caddyfile (`php_fastcgi` plus `file_server`) serves the cached files — `php_fastcgi`
+tries the file first and `file_server` serves it. Add the caching header:
+
+```
+@image path /_image/*
+header @image ?Cache-Control "public, max-age=31536000, immutable"
+```
+
+The `?` sets the header only where the response has none. `header` applies to the responses of PHP as well, and
+without the `?` a 403 or 404 of the bundle would carry `immutable` next to Symfony's `no-cache`.
+
+A dedicated block needs its own `file_server`: `php_fastcgi` does not serve static files, and `handle` blocks exclude
+each other, so without it every cached image answers an empty 200.
 
 ```
 handle /_image/* {
@@ -630,11 +663,23 @@ handle /_image/* {
 }
 ```
 
-Apache: the standard Symfony vhost (`FallbackResource /index.php` or the `symfony/apache-pack` rewrite rules) needs
-nothing extra.
+FrankenPHP: `php_server` serves existing files from the web root before handing the request to PHP (its built-in
+`try_files {path} {path}/index.php index.php`), and `@` in the URL (`%40`) works. Add the same two lines as for Caddy
+for the caching header.
 
-FrankenPHP needs no extra configuration: `php_server` serves existing files from the web root before handing the
-request to PHP (its built-in `try_files {path} {path}/index.php index.php`), and `@` in the URL (`%40`) works.
+Apache: the standard Symfony vhost (`FallbackResource /index.php` or the `symfony/apache-pack` rewrite rules) serves
+the cached files. Add the caching header with `mod_headers` (`a2enmod headers` on Debian/Ubuntu):
+
+```apache
+<Location "/_image/">
+    Header always setifempty Cache-Control "public, max-age=31536000, immutable"
+</Location>
+```
+
+With the standard vhost the request for a variant that is not cached yet is redirected internally to `/index.php`,
+and the `<Location>` no longer applies to the response of PHP. `always setifempty` keeps the bundle's own header also
+where PHP is reached without that redirect (e.g. `ProxyPassMatch`): without `always`, `mod_headers` does not see the
+headers of a proxied response and adds a second `Cache-Control`.
 
 ### Controller mode
 
@@ -656,7 +701,8 @@ view, so the firewall decides every time — revoked access and a logout take ef
 costs a `304 Not Modified` without the file. A variant re-encoded after `cache.ttl` has a new `Last-Modified` and
 reaches the browser. No shared cache — a CDN, a reverse proxy — stores the responses (see
 [Shared caches and CDN](#shared-caches-and-cdn)). Public mode sends `public, max-age=31536000, immutable` from PHP, for
-the first request of a variant; the web server's headers apply to the static file after it.
+the first request of a variant; the web server sends the cached file after it, with the header from the
+[public mode examples](#public-mode-default).
 
 ```yaml
 id_sign_image:
@@ -939,22 +985,25 @@ Match the extension case-insensitively: the bundle serves `logo.SVG` as SVG too.
 
 ### Nginx
 
-```nginx
-location /_image/ {
-    try_files $uri /index.php$is_args$args;
-}
+The two `add_header` lines in the `location ^~ /_image/` of [Public mode](#public-mode-default):
 
-location ~* ^/_image/.+\.svg$ {
-    add_header Content-Security-Policy "sandbox" always;
+```nginx
+# http level
+map $uri $image_svg_csp { ~*\.svg$ "sandbox"; default ""; }
+
+# server level
+location ^~ /_image/ {
+    add_header Cache-Control "public, max-age=31536000, immutable";
     add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy $image_svg_csp always;  # "sandbox" for .svg, empty = not sent otherwise
     try_files $uri /index.php$is_args$args;
 }
 ```
 
-A regex `location` takes precedence over the prefix one, so the SVG block needs its own `try_files` with the
-`/index.php` fallback of the standard Symfony vhost — with `=404` an SVG that is not cached yet would never reach PHP
-and could never be cached. The `add_header` lines do not apply to the fallback response; that one comes from the
-controller with its own headers.
+`nosniff` goes to every file, `Content-Security-Policy: sandbox` through the `map` to SVG only. Keep them in that
+block: `^~` stops nginx from checking regex locations, so a separate `location ~* \.svg$` would never apply and SVG
+would stay unprotected. The `add_header` lines do not apply to the fallback response of an SVG that is not cached
+yet; that one comes from the controller with its own headers.
 
 ### Apache
 
@@ -971,9 +1020,11 @@ Needs `mod_headers` (`a2enmod headers` on Debian/Ubuntu).
 
 ```
 @image_svg path_regexp (?i)^/_image/.+\.svg$
-header @image_svg Content-Security-Policy "sandbox"
-header @image_svg X-Content-Type-Options "nosniff"
+header @image_svg ?Content-Security-Policy "sandbox"
+header @image_svg ?X-Content-Type-Options "nosniff"
 ```
+
+The `?` leaves the first response of an SVG, which comes from PHP with the same two headers, as it is.
 
 `Content-Security-Policy: sandbox` (with no directive value) applies the strictest sandbox: blocks scripts, forms,
 popups, plugins, and same-origin access. The SVG still renders as an image. This is cheap (single header in response)
@@ -1112,7 +1163,10 @@ and tried again after 10 minutes). So:
 
 - **After replacing a file** under the same name, call `deleteBySource()` (see
   [Programmatic cache invalidation](#programmatic-cache-invalidation)): variants, dimensions and placeholders of the old
-  file are served until then.
+  file are served until then. In public mode that renews only the server's cache: the URL of a variant does not depend
+  on the file's content, and a browser or CDN that has it with `immutable` keeps the old image for up to a year. Store
+  a replaced image under a new name when visitors must see the change (controller mode revalidates on every view and
+  gets the new variant).
 
 A source that cannot be read (a broken upload) is logged as a warning on every render that shows it, on purpose —
 see [Logging](#logging).
@@ -1172,7 +1226,9 @@ class ImageUploadHandler
 }
 ```
 
-This deletes all cached variants (all sizes, formats, watermark combinations) for the given source image.
+This deletes all cached variants (all sizes, formats, watermark combinations) for the given source image. In public
+mode browsers and CDNs keep the variants they already have (`immutable`, the URL does not change): store a replaced
+image under a new name, see [Writing and replacing source files](#writing-and-replacing-source-files).
 
 ### Programmatic URL generation
 

@@ -332,7 +332,9 @@ configured file permissions (needed because `tempnam()` creates files with `0600
   `public/` the web server's `try_files` serves a cached variant without PHP and the firewall never runs.
 
 **Caching headers** (`ImageController::buildResponse()`, the only place `serve_mode` is read at runtime): `public`
-mode sends `public, max-age=31536000, immutable` (PHP answers the first request of a variant only); `controller` mode
+mode sends `public, max-age=31536000, immutable` (PHP answers the first request of a variant only; the README's web
+server examples add the same header to the cached files — `?Cache-Control` in Caddy, so PHP's own header wins there —
+and a source replaced under the same name therefore needs a new name to reach browsers); `controller` mode
 sends `private, no-cache` and answers 304 through `isNotModified()` against the `Last-Modified` of
 `BinaryFileResponse` (the firewall has run by then; `prepare()` sends no file for the empty 304, X-Accel included).
 `private`: Symfony's `AbstractSessionListener` makes a response private only when the request used the session; with
@@ -860,9 +862,9 @@ attribute only: CSS `img { width: auto }` (some CMS themes) leaves it at 300×15
 
 No HMAC, no Imagick processing. The two security headers cost nothing and cover controller mode and the first (uncached)
 response in public mode; public-mode cache hits never reach PHP, so the web server adds the same headers there (README
-"Webserver hardening for SVG" — the nginx SVG `location` must keep the `/index.php$is_args$args` fallback of the
-standard Symfony vhost, a regex location wins over
-the prefix one and `=404` would keep uncached SVGs from ever reaching PHP), and nginx's X-Accel-Redirect keeps only
+"Webserver hardening for SVG": nginx adds them in the `location ^~ /_image/` of public mode, the CSP through a `map` on
+the extension — `^~` keeps regex locations from winning, so a separate SVG regex location would never apply), and
+nginx's X-Accel-Redirect keeps only
 `Content-Type`/`Cache-Control`-class headers, so the internal location adds them too. The type is set explicitly so
 nothing is sniffed from the content.
 

@@ -284,18 +284,37 @@ Import **without** `prefix:` — the route path comes from `route_prefix`. A cus
 
 ## Serve modes
 
-**Public (default):** Web server serves cached files via `try_files`. PHP only on first request per variant.
+**Public (default):** Web server serves cached files via `try_files`. PHP only on first request per variant — only
+that response carries `public, max-age=31536000, immutable` from PHP, so the web server must add it to the files.
 
 ```nginx
-location /_image/ { try_files $uri /index.php$is_args$args; }
+# http level
+map $uri $image_svg_csp { ~*\.svg$ "sandbox"; default ""; }
+
+# server level
+location ^~ /_image/ {
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy $image_svg_csp always;  # "sandbox" for .svg only
+    try_files $uri /index.php$is_args$args;
+}
 ```
 
-FrankenPHP: `php_server` serves existing files from the web root before handing a request to PHP (its built-in
-`try_files {path} {path}/index.php index.php`), and `@` in the URL (`%40`) works, so nothing has to be configured.
-Caddy with PHP-FPM: the standard Symfony Caddyfile (`php_fastcgi` + `file_server`) needs nothing; a dedicated
-`handle /_image/*` block needs `try_files {path}`, `php_fastcgi …` and `file_server` (without it cached images answer
-an empty 200). nginx: a regex `location` for image extensions (asset caching) wins over `/_image/` and needs the same
-`try_files … /index.php$is_args$args`, or uncached variants answer 404.
+nginx: `^~` stops regex locations from winning (an image-extension block with `expires` would 404 uncached variants or
+replace `immutable`; a separate SVG regex location would never apply, hence the SVG headers here). `add_header`
+applies to the static file only, not to the PHP fallback; no `expires` in the same block (two `Cache-Control`); it
+cancels the `server` block's `add_header` lines — repeat HSTS etc. here.
+
+Caddy and FrankenPHP: `@image path /_image/*` + `header @image ?Cache-Control "public, max-age=31536000, immutable"`
+— the `?` keeps the bundle's own header on PHP responses (without it a 403/404 would carry `immutable` next to
+Symfony's `no-cache`). FrankenPHP's `php_server` serves existing files before PHP (built-in
+`try_files {path} {path}/index.php index.php`), `@` in the URL (`%40`) works. Caddy with PHP-FPM: the standard Symfony
+Caddyfile (`php_fastcgi` + `file_server`) serves the files; a dedicated `handle /_image/*` block needs
+`try_files {path}`, `php_fastcgi …` and `file_server` (without it cached images answer an empty 200). Apache
+(`mod_headers`): `<Location "/_image/">` with
+`Header always setifempty Cache-Control "public, max-age=31536000, immutable"` — the standard vhost redirects uncached
+variants to `/index.php`, so it never touches PHP's responses; `always setifempty` keeps them intact where PHP is
+reached without that redirect (`ProxyPassMatch`: without `always` a second `Cache-Control` is added).
 
 **Controller:** Every request through PHP. Enables TTL-based invalidation and access control — with `cache.path` outside
 the document root (`%kernel.project_dir%/var/image-cache`): under `public/` the web server's `try_files` serves cached
@@ -360,16 +379,8 @@ URL answers 500. Bundle warnings go to the Monolog channel `id_sign_image` (regi
 The controller sends SVG as `image/svg+xml` with `Content-Security-Policy: sandbox` and
 `X-Content-Type-Options: nosniff`, so controller mode is covered (X-Accel-Redirect drops them — add them in the internal
 location, README shows how). In public mode cache hits bypass PHP: add the same headers on the web server, matching
-case-insensitively (`logo.SVG` is served as SVG too). nginx — a regex `location` wins over the `/_image/` prefix one, so
-keep the `/index.php` fallback or uncached SVGs never reach PHP:
-
-```nginx
-location ~* ^/_image/.+\.svg$ {
-    add_header Content-Security-Policy "sandbox" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    try_files $uri /index.php$is_args$args;
-}
-```
+case-insensitively (`logo.SVG` is served as SVG too). nginx: inside the `location ^~ /_image/` of public mode (above),
+`Content-Security-Policy` through the `map` on SVG only — a separate SVG regex location never applies under `^~`.
 
 ## Lossless encoding
 
@@ -389,7 +400,8 @@ ignored for JPEG (no lossless) and PNG (already lossless).
 
 - Write sources atomically (temp file in the target directory, then `rename()`; `UploadedFile::move()` is atomic only
   when `upload_tmp_dir` is on the same filesystem) and call `deleteBySource()` after replacing a file — a page
-  rendered mid-write caches a half-empty variant, dimensions and placeholder for good.
+  rendered mid-write caches a half-empty variant, dimensions and placeholder for good. In public mode browsers and
+  CDNs keep an `immutable` variant (the URL does not change): store a replaced image under a new name.
 - Animated GIF/APNG/WebP are processed from the first frame: the animation is lost.
 - A new ImageMagick does not invalidate the cache; purge when colours or formats change (e.g. `lcms` added).
 
