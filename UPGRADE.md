@@ -6,6 +6,20 @@ one you upgrade to.
 
 ## From v0.6.1 or earlier
 
+### Web server: caching header for cached files (public mode)
+
+PHP sends `Cache-Control: public, max-age=31536000, immutable` with the first response of a variant only; the web
+server serves the file after it and, with the README's examples up to 0.6.1, sent no `Cache-Control`. The examples in
+README "Public mode" now add it — recommended, not required:
+
+- **nginx:** `location ^~ /_image/` with `add_header Cache-Control …`. When you switch an existing block to `^~`, move
+  the SVG security headers into it (`map $uri $image_svg_csp`, see the README) and remove the old
+  `location ~* ^/_image/.+\.svg$`: under `^~` it never applies, and cached SVGs would be served without
+  `Content-Security-Policy: sandbox`.
+- **Caddy / FrankenPHP:** `header @image ?Cache-Control …` (with the `?`).
+- **Apache:** `Header always setifempty Cache-Control …` in `<Location "/_image/">`, and `ExpiresActive Off` for the
+  image URLs if `mod_expires` is on.
+
 ### Templates: `:blur="false"`
 
 With `blur.enabled: true`, a false value of `blur` on `<twig:Image>` now switches the placeholder off for that image;
@@ -22,14 +36,17 @@ variant (a `fit="cover"` banner) a watermark taller than the variant lost its to
 bottom. Two more changes follow from it: with `size` near 100 the watermark is now narrower by the two side margins,
 and a `margin` is capped at a quarter of the variant's side (it pushed the watermark out of small variants). The
 watermark image itself is read like a source now: `opacity` also applies to one without an alpha channel (a JPEG was
-composited fully opaque), an animated one contributes its first frame (it was the last), and its EXIF orientation is
-applied.
+composited fully opaque), an animated one contributes its first frame (it was the last), and its EXIF orientation and
+an Adobe RGB camera tag (EXIF R03 without a profile) are applied.
 
 Variants already cached keep the old watermark until they are re-encoded — their URLs do not change, so one srcset can
 mix both. If a profile is affected (a large `size`, a tall watermark image, wide crops, a `margin` above a quarter of
-the smallest variant's side, a JPEG, animated or EXIF-rotated watermark image), purge the watermarked variants:
-`php bin/console image:purge --force`, or `image:purge <src> --force` per source. In public mode browsers and CDNs keep
-the old variants (`immutable`) until they expire.
+the smallest variant's side, a JPEG, animated or EXIF-rotated watermark image), purge the watermarked sources with
+`php bin/console image:purge <src> --force` each (a directory prefix such as `uploads/gallery` covers everything
+below it). `image:purge --force` without a source empties the whole cache — every variant, dimension and placeholder:
+then open pages with many images once before the traffic does, a cold placeholder cache can run into
+`max_execution_time` (see README, `blur`). In public mode browsers and CDNs keep the old variants (`immutable`) until
+they expire.
 
 ## From v0.6.0 or earlier
 

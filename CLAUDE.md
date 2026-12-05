@@ -508,11 +508,13 @@ alone a square at `size: 40` on a 1600×400 banner would be 640 px high and lose
 500 for every such variant (2 % of a 24 px breakpoint). `margin` is in output pixels, not scaled with the width, and
 capped per axis at a quarter of the side (the box and the position use the capped value): a 320×67 candidate of a wide
 crop with `margin: 40` would leave a 1 px box — a validly signed URL with no visible watermark. A negative margin (an
-`%env()%` value is not range-checked) counts as 0. The watermark file is decoded on every encode (one variant per
+`%env()%` value is not range-checked) counts as 0 — on purpose (maintainer's call): the watermark stays whole, a
+negative margin has no meaning anyone could want. The watermark file is decoded on every encode (one variant per
 request, so a per-request memo would not help); the README says to keep it no larger than the largest variant needs. It
 is read like a source: `path[0]` (the first frame of a GIF/APNG/animated WebP, not the last the iterator stops on),
-upright by its EXIF orientation (`ExifOrientation::autoRotate()`, before the fit — a quarter turn swaps the sides the
-box limits). `opacity` multiplies the alpha channel, so a watermark without one (JPEG) gets an opaque one first
+tagged from EXIF R03 (`ColorProfile::tagFromExif()`, before `thumbnailImage()` drops EXIF), upright by its EXIF
+orientation (`ExifOrientation::applyOrientation()` after the fit, like a source — a quarter turn swaps the sides of the
+box). `opacity` multiplies the alpha channel, so a watermark without one (JPEG) gets an opaque one first
 (`ALPHACHANNEL_SET`); without it `opacity` would do nothing.
 Uses `Imagick::compositeImage()` with manually calculated x/y
 position (not `setGravity()`, which has PHPStan type issues with Imagick enum constants).
@@ -1005,7 +1007,7 @@ the sole author.
   (AVIF/WebP quality + AVIF lossless regression — skips when no AVIF encoder; + srcset breakpoint width; a watermark
   narrower than 1 px; a watermark taller than the output stays inside it with its margins, all 9 positions; the
   margin capped at a quarter of the side, a negative one counts as 0; opacity on a JPEG watermark, the first frame
-  of a GIF watermark, a watermark's EXIF orientation),
+  of a GIF watermark, a watermark's EXIF orientation, an Adobe RGB camera watermark),
   `ImageMetadataReader` (scale-down fit, EXIF orientation, broken source → `0×0`, warning, nothing cached),
   `BlurPlaceholderGenerator` (bitmap dimensions by the longer side and EXIF orientation, 1200×1, sRGB from P3/Adobe
   RGB, 4:4:4, edge colour, transparency per fixture, `blur.transparent`, cache key, broken header/body) —
@@ -1066,8 +1068,8 @@ id_sign_image:
             path: '%kernel.project_dir%/data/watermark.png'   # absolute
             position: 'bottom-right'
             opacity: 50
-            size: 20                    # 1-100
-            margin: 10                  # ≥ 0
+            size: 20                    # 1-100, % of output width; fits the output minus margins, scales up too
+            margin: 10                  # ≥ 0, output pixels, at most a quarter of the side
     auto_dimensions: false
     lossless: false                     # true lossless encoding for webp/avif (ignored for jpeg/png)
     max_width: 4096                     # guard against memory exhaustion; caps width and an explicit height
