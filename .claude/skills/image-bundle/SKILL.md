@@ -93,7 +93,8 @@ bandwidth: `sizes="100vw"` makes every browser download the full-viewport candid
 layout — lazy images included.** Do not leave `sizes` out and rely on the bundle's `auto` default (below); it is only
 a safety net for a forgotten `sizes`:
 
-- Safari does not support `sizes="auto"` → it downloads the full-viewport (`100vw`) candidate.
+- Browsers without `sizes="auto"` (before Chrome 126, Firefox 150, Safari 27) download the full-viewport (`100vw`)
+  candidate.
 - `auto` never applies to eager images — the main image of the page (LCP) and everything in the first screen — nor
   when the bundle does not know the file's aspect ratio (height only as a hint, missing source).
 - **Main image of the page (LCP):** explicit `sizes`, `fetchpriority="high"`, never `loading="lazy"`.
@@ -110,14 +111,14 @@ Common patterns:
 
 The default, for completeness: without `sizes` the bundle writes `auto, 100vw` when `loading="lazy"` AND the file's
 aspect ratio is known (`fit="cover"` with a height, a height from `autoDimensions`, `scale-down` with a source that
-fits the box) AND the srcset has more than one candidate; otherwise `100vw`. `auto` picks by the laid-out width (Chrome 126+, Firefox 150+). The UA stylesheet
-sizes every `<img>` whose `sizes` starts with `auto` from its width/height (`contain: size`), so a height that does not
-match the file squashes or distorts it. Do not write `sizes="auto, …"` by hand unless the image is `loading="lazy"`
-and has a `height` of the file's real ratio — and then keep a real fallback after the comma
-(`auto, (min-width: 1024px) 33vw, 100vw`) for Safari. App-wide opt-out of the default: decorate
-`ImageAttributesResolverInterface` and `withSizes('100vw')` when `$sizes` was null. The width of an `auto` image comes
-from its `width` attribute only: CSS `img { width: auto }` shrinks it to 300×150 — with such CSS give `sizes`
-(`max-width: 100%; height: auto` is fine).
+fits the box) AND the srcset has more than one candidate; otherwise `100vw`. `auto` picks by the laid-out width
+(Chrome 126+, Firefox 150+, Safari 27+). The UA stylesheet sizes every `<img>` whose `sizes` starts with `auto` from
+its width/height (`contain: size`), so a height that does not match the file squashes or distorts it. Do not write
+`sizes="auto, …"` by hand unless the image is `loading="lazy"` and has a `height` of the file's real ratio — and then
+keep a real fallback after the comma (`auto, (min-width: 1024px) 33vw, 100vw`) for browsers without it. App-wide
+opt-out of the default: decorate `ImageAttributesResolverInterface` and `withSizes('100vw')` when `$sizes` was null.
+The width of an `auto` image comes from its `width` attribute only: CSS `img { width: auto }` shrinks it to 300×150 —
+with such CSS give `sizes` (`max-width: 100%; height: auto` is fine).
 
 Must align with `width`:
 
@@ -339,8 +340,8 @@ mode whenever the cache sits under `public/`.
 
 Path segments `..`, `.`, empty and any containing `\` are rejected; symlinks inside the source tree ARE followed
 (admin's decision). Audit `find data/ -type l` if you don't want that. Per-image authorization belongs in front of the
-bundle route (firewall, `IsGranted`, request listener) — a custom `ImageSourceInterface` cannot enforce it, cached
-variants are served without consulting the source.
+bundle route (`access_control`, a request listener at default priority — after the router and the firewall) — a
+custom `ImageSourceInterface` cannot enforce it, cached variants are served without consulting the source.
 
 ### Decompression bombs
 

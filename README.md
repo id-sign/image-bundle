@@ -13,9 +13,9 @@ interfaces for custom image sources and cache storage. Ready for FrankenPHP work
 - PHP 8.2+
 - Symfony ^7.4 | ^8.0 with FrameworkBundle (its router resolves `route_prefix` in the bundle route, and it provides
   `kernel.secret`, from which the URL signing key is derived)
-- ext-imagick, with ImageMagick built with the `lcms` delegate (`convert -list configure | grep DELEGATES`) — it
-  performs the ICC colour conversion; without it profiled sources are logged and served unconverted, see
-  [Colour profiles and metadata](#colour-profiles-and-metadata)
+- ext-imagick, with ImageMagick built with the `lcms` delegate (`magick -list configure | grep DELEGATES`, `convert`
+  on ImageMagick 6) — it performs the ICC colour conversion; without it profiled sources are logged and served
+  unconverted, see [Colour profiles and metadata](#colour-profiles-and-metadata)
 
 ## Installation
 
@@ -311,7 +311,8 @@ actual render size.
 **Give every image that does not span the full viewport a `sizes` matching the real CSS layout — lazy images too.**
 The `auto` default below is a safety net for a forgotten `sizes`, not a replacement for it:
 
-- Safari does not support `sizes="auto"` and downloads the candidate for the full viewport width.
+- Browsers without `sizes="auto"` (before Chrome 126, Firefox 150, Safari 27) download the candidate for the full
+  viewport width.
 - `auto` never applies to images loaded right away — the main image of the page (LCP) and everything in the first
   screen — nor to images whose aspect ratio the bundle does not know.
 - The main image of the page: an explicit `sizes`, `fetchpriority="high"`, never `loading="lazy"` (it would wait for
@@ -330,15 +331,15 @@ knows the real aspect ratio of the file — `fit="cover"` with a height, a heigh
 (`autoDimensions`, also with `contain`/`scale-down`), or `scale-down` with a source that fits the box — and `srcset`
 offers more than one candidate (not below the smallest `device_sizes` entry, not with `formats: []`). The browser then
 picks the candidate by the width the image is laid out at (a 400 px column on a 1280 px screen gets 480w, not 1280w).
-Otherwise — and in browsers without `sizes="auto"` (Safari) — it is `100vw`. `auto` needs exactly those conditions:
+Otherwise — and in browsers without `sizes="auto"` — it is `100vw`. `auto` needs exactly those conditions:
 browsers apply it only to lazy images, and their stylesheet gives every `<img>` whose `sizes` starts with `auto` —
 lazy or not — `contain: size` with its aspect ratio taken from `width`/`height` alone, so a `height` that does not
 match the file (a hint without `fit`, `contain` with a given height) would squash or distort the image. The same holds
 for a `sizes="auto, …"` you write yourself — prefer leaving `auto` to the bundle, which adds it only where it is safe;
 if you write it, then only with `loading="lazy"` and a `height` of the file's real ratio, and keep a real fallback
-after the comma (`auto, (min-width: 1024px) 33vw, 100vw`) for Safari. Without `auto`, a `height` whose ratio differs from the file's shifts the
-layout (CLS) once the image loads; with `auto` the image is distorted instead. (`fit="cover"` crops the file to the
-box, so its height always matches.)
+after the comma (`auto, (min-width: 1024px) 33vw, 100vw`) for browsers without `sizes="auto"`. Without `auto`, a
+`height` whose ratio differs from the file's shifts the layout (CLS) once the image loads; with `auto` the image is
+distorted instead. (`fit="cover"` crops the file to the box, so its height always matches.)
 
 The width comes from the `width` attribute in the same way: CSS that overrides it on images with `width: auto`
 (some CMS themes and older resets) leaves `auto` images at the 300×150 of `contain-intrinsic-size`. The usual
@@ -883,13 +884,16 @@ a **publicly accessible asset tree**. Any file under any of them can be fetched 
 publishes it. The bundle does not enforce
 authorization. If you need:
 
-- **Authorization per user/role:** use `serve_mode: controller` with `cache.path` outside the document root and add a
-  Symfony firewall / `#[IsGranted]` in front of the bundle route. In public mode — and in controller mode with the
-  cache under `public/` — the web server serves cached files directly and bypasses Symfony security.
-- **Authorization per image:** enforce it before the bundle route as well — a firewall rule, a request listener or a
-  controller of your own that checks the `src` and forwards. A custom `ImageSourceInterface` cannot do it: a cached
-  variant is served without consulting the source (see [Serve modes](#serve-modes)), so an `exists()` that returns
-  `false` for some users only takes effect while the variant is not cached yet.
+- **Authorization per user/role:** use `serve_mode: controller` with `cache.path` outside the document root and add an
+  `access_control` rule for the bundle route (see
+  [Restricting access to authenticated users](#restricting-access-to-authenticated-users)). In public mode — and in
+  controller mode with the cache under `public/` — the web server serves cached files directly and bypasses Symfony
+  security.
+- **Authorization per image:** enforce it before the bundle route as well — a firewall rule, a request listener at
+  default priority (it runs after the router and the firewall, so it sees the route, the `path` attribute and the
+  user) or a controller of your own that checks the `src` and forwards. A custom `ImageSourceInterface` cannot do it:
+  a cached variant is served without consulting the source (see [Serve modes](#serve-modes)), so an `exists()` that
+  returns `false` for some users only takes effect while the variant is not cached yet.
 - **Private storage with controlled access:** implement a custom `ImageSourceInterface` pointing at a non-public
   location, and use `serve_mode: controller` with access control in front of the route.
 
